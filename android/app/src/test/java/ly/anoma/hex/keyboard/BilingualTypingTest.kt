@@ -36,8 +36,8 @@ class BilingualTypingTest {
         typed(language, partner, before, text).finish(' ')?.replacement
 
     @Test fun eitherLanguagesWordsStayAsTyped() {
-        // Alone, English "corrects" Spanish words.
-        assertEquals("per", space("en", null, "", "pero"))
+        // Alone, English "corrects" Spanish words: its names list reads "pero" as Pedro.
+        assertEquals("Pedro", space("en", null, "", "pero"))
         assertEquals("goal", space("en", null, "", "hola"))
         for ((main, second) in listOf("en" to "es", "es" to "en")) {
             for (spanish in listOf("pero", "hola", "que", "gracias")) assertNull("$main+$second $spanish", space(main, second, "", spanish))
