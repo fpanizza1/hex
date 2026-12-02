@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use color_eyre::eyre::{Result, eyre};
 
 use crate::audio::linger::MicrophoneLinger;
+use crate::audio::silent_stream::reopen_silent_stream;
 use crate::audio::{CaptureInstant, RecoveringAudioInput, RecoveringAudioInputEvent};
 use crate::continuation::InputActivity;
 use crate::control::{CaptureAction, PrintReply, PrintedTranscript};
@@ -277,6 +278,14 @@ pub fn run(
         release_while_idle,
     )?;
     let mut events = EventLog::create(event_path)?;
+    // The local API transcribes host audio on this engine's model. It is
+    // shared before the microphone primes, which waits for a microphone that
+    // may never come, so `/streams` runs without one.
+    let mut engine = match transcriber {
+        Some(transcriber) => Arc::new(TranscriptionEngine::start(transcriber)?),
+        None => Arc::new(TranscriptionEngine::start_parked(selection.clone())?),
+    };
+    engine.share();
     // With the microphone released the real sample rate is unknown until the
     // first open; this placeholder capture is replaced on Reopened.
     let mut capture = DictationCapture::new(if input.is_open() {
@@ -308,12 +317,6 @@ pub fn run(
     let mut audio_suppressor =
         crate::windows::audio_control::AudioSuppressor::start(while_dictating);
     let mut model = crate::transcription::local_transcriber::ModelSwap::new(selection);
-    let mut engine = match transcriber {
-        Some(transcriber) => Arc::new(TranscriptionEngine::start(transcriber)?),
-        None => Arc::new(TranscriptionEngine::start_parked(selection.clone())?),
-    };
-    // The local API transcribes host audio on this engine's model.
-    engine.share();
     // The `capture` experiment: its host, the audio it copies from this
     // listener's microphone, and the capsule's commands.
     let timeline = crate::capture_host::ListenerTimeline::default();
@@ -363,6 +366,9 @@ pub fn run(
         timestamp_ms: now_ms(),
     })?;
     emit_state(&mut events, VoiceState::Listening, &device_label)?;
+    // Labs › Clean up what I say v2: warm the ONNX model as Hex starts so the
+    // first dictation finds it loaded.
+    crate::dictation::cleanup::prepare();
     println!(
         "Hex is ready on {}. Hold {} to dictate, release to paste; Ctrl-C stops.",
         device_label, hotkey_label
@@ -543,6 +549,20 @@ pub fn run(
                 stop_phrase,
                 return_to,
             )?;
+            if submitted.digital_silence
+                && reopen_silent_stream(
+                    &mut input,
+                    release_while_idle,
+                    &mut linger,
+                    crate::audio::linger::window(),
+                )
+            {
+                // Recovery blocks audio until a reopened stream arrives, so a
+                // press waits for it rather than start on the dead stream.
+                timeline.restart();
+                audio_ready = false;
+            }
+            let submitted = submitted.job;
             if submitted {
                 next_job_id += 1;
                 job_ids.push_back(next_job_id);
@@ -598,9 +618,11 @@ pub fn run(
                         Finish::Discard => service.complete(id, Err("capture-discarded".into())),
                         Finish::Transcribe(mut clip) => {
                             service.transcribing(id, clip.duration_ms());
-                            match engine
-                                .finish(clip.take_stream(), clip.into_transcription_samples())
-                            {
+                            match engine.finish(
+                                clip.take_stream(),
+                                clip.take_pause_chunks(),
+                                clip.into_transcription_samples(),
+                            ) {
                                 Ok(transcript) => {
                                     let results = service_results.clone();
                                     thread::spawn(move || {
@@ -656,14 +678,8 @@ pub fn run(
                 // dictation` neither start nor end anything.
                 HotkeyAction::Start | HotkeyAction::Finish | HotkeyAction::Cancel
                     if service.is_active() => {}
-                // Annotate records the narration itself: while it records,
-                // dictation starts nothing, unless Labs › Dictate while
-                // annotating lets it dictate as usual.
-                HotkeyAction::Start
-                    if !crate::labs::dictate_while_annotating()
-                        && capture_host
-                            .as_mut()
-                            .is_some_and(|host| host.recording_since(&timeline).is_some()) => {}
+                // An Annotate capture never takes the shortcut: it dictates
+                // as usual while the capture records.
                 // One key: a tap starts and stops; held while recording, it
                 // draws until it comes up.
                 HotkeyAction::Capture => {
@@ -685,6 +701,9 @@ pub fn run(
                     // The window in front now, where a paste returns if the
                     // desktop or a taskbar is in front when it is sent.
                     let return_to = crate::windows::paste::CaptureWindow::read();
+                    // Labs › Clean up what I say v2: load the ONNX model behind
+                    // the person talking when the lab is on.
+                    crate::dictation::cleanup::prepare();
                     if deliberate {
                         hotkey.command_capture(Some(flavour));
                     }

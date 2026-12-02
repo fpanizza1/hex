@@ -11,6 +11,8 @@ import UIKit
 /// Emoji states (`emoji`, `emoji-search`, `emoji-tones`, `emoji-food`, `emoji-strip`) turn
 /// Settings › Keyboard › Emoji on with a seeded history; `emoji-probe` prints the panel's
 /// footprint and latency (`EMOJI_PROBE` lines) for `simctl launch --console`.
+/// Debug builds only, for What's new's pictures: `emoji-word` (a word that names an emoji,
+/// being typed) and `strip-stopped` (a dictation the screen lock cut short, with Paste).
 struct FullKeyboardSnapshotStage: View {
     let scene: String
     /// The `sequence` scene's dictation, once it lands in the field.
@@ -232,6 +234,9 @@ struct FullKeyboardSnapshotStage: View {
         case .english:
             break
         }
+        #if DEBUG
+        if state == "emoji-word" { return "Congrats on the launch! Big smile" }
+        #endif
         if state.hasPrefix("emoji") {
             return state == "emoji-strip" ? "Happy birthday " : "Congrats on the launch, pizza tonight? "
         }
@@ -254,7 +259,7 @@ struct FullKeyboardSnapshotStage: View {
         VStack(spacing: 0) {
             Spacer()
             Text(landed ?? draft)
-                .font(.system(size: 15))
+                .font(.body)
                 .foregroundStyle(ink)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 14)
@@ -301,11 +306,12 @@ private struct FullKeyboardFixture: UIViewRepresentable {
 
     func makeUIView(context: Context) -> FullKeyboardView {
         let model = context.coordinator.model
-        model.needsGlobeKey = false
+        // The live words keep iOS's globe key where it was, as the Duo's keyboard always shows one.
+        model.needsGlobeKey = state == "live-words"
         let now: TimeInterval = 10_000
         let warm = KeyboardSnapshot(state: .ready, heartbeat: now - 0.1, expiresAt: now + 14 * 60)
         switch state {
-        case "recording":
+        case "recording", "live-words":
             model.configureFixture(
                 snapshot: KeyboardSnapshot(
                     state: .recording,
@@ -423,6 +429,12 @@ private struct FullKeyboardFixture: UIViewRepresentable {
                 view.stripView.update(suggestions: [], showsUndo: false, statusText: nil, clipboard: .dictation)
             case "strip-code":
                 view.stripView.update(suggestions: [], showsUndo: false, statusText: nil, clipboard: .code(canPaste: true))
+            #if DEBUG
+            case "strip-stopped":
+                // What's new's picture: a dictation the screen lock cut short, offered with Paste.
+                model.offeredDictation = "should be home by 7:30. Start without me."
+                model.showStoppedNote(44)
+            #endif
             case "strip-selection":
                 view.stripView.isHidden = true
                 view.selectionStrip.update(TrackpadSelectionSession.Presentation(phase: .actions, before: "Running 10 ", selected: "min late", after: ", home by"), canUseClipboard: true)
@@ -441,6 +453,13 @@ private struct FullKeyboardFixture: UIViewRepresentable {
             case "no-access-hint":
                 // The Hex key tapped without Full Access.
                 view.showFullAccessHint()
+            case "live-words":
+                // Show what I say, In bar: the words so far in place of the keys.
+                model.liveText.begin(showsPreview: true, typesIntoField: false)
+                model.liveText.update(LiveTranscript(
+                    settled: "All right, this is a dictation test to see if the on-device model on the iPhone hears me.",
+                    tentative: ""
+                ))
             case "style":
                 view.debugShowStyleMenu()
             case "languages":

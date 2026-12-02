@@ -1,9 +1,10 @@
 //! The shots and recordings just taken, as cards stacked in the
 //! bottom-right corner of the display under the pointer, as CleanShot's
 //! Quick Access Overlay shows them: the newest nearest the corner, the older
-//! ones above it. Each stays until it's closed. A click opens one in the
-//! editor, a drag carries its file out, ✕ closes it, and a right-click
-//! offers the rest. While the pointer is on a card, its keys work
+//! ones above it. Each stays until it's closed, or with Labs › Auto-close
+//! screenshot cards on, until it has sat [`AUTO_CLOSE_S`] untouched. A click
+//! opens one in the editor, a drag carries its file out, ✕ closes it, and
+//! a right-click offers the rest. While the pointer is on a card, its keys work
 //! (`screenshots::key` takes them in the session tap): ⌘C copies, ⌘S shows
 //! the file in Finder, ⌘E opens the editor, ⌘W or Escape closes it, Return
 //! keeps it and closes. A dictation while cards show pastes as usual; only
@@ -22,6 +23,7 @@
 
 mod card;
 pub(crate) mod editor;
+pub(crate) mod files;
 mod flight;
 
 use std::cell::Cell;
@@ -52,17 +54,21 @@ const RADIUS: f32 = SCREEN_RADIUS - INSET;
 /// ✕ sits inside the card's corner, its corner concentric with the card's.
 const CLOSE_INSET: f32 = 6.0;
 const CLOSE_RADIUS: f32 = RADIUS - CLOSE_INSET;
-const FADE: Spring = Spring::new(0.22, 0.0);
-/// Out past the display's edge: short, no bounce.
-const LEAVE: Spring = Spring::new(0.24, 0.0);
+const FADE: Spring = Spring::new(0.15, 0.0);
+/// Out past the display's edge: short, critically damped, no bounce.
+const LEAVE: Spring = Spring::new(0.18, 0.0);
 const REDUCED: Spring =
     super::capture_capsule::tuning::spring(crate::rune_hud::spring::REDUCED_FADE);
 /// How far it leans back as it leaves, about its bottom-right corner.
 const TRAVEL_SCALE: f32 = 0.94;
 /// How long leaving takes, before the empty overlay hides.
-const LEAVE_S: f64 = 0.4;
+const LEAVE_S: f64 = 0.26;
 /// How long a note such as "Copied" shows on its card.
 const NOTE_S: f64 = 1.6;
+/// How long a resting card waits, with the pointer off it, no note on it and
+/// not open in the editor, before it closes itself while Labs › Auto-close
+/// screenshot cards is on: about as long as macOS's own floating thumbnail.
+const AUTO_CLOSE_S: f64 = 5.0;
 /// The recording pill's height, inside the card's bottom-left corner.
 const PILL_H: f32 = 24.0;
 
@@ -139,6 +145,9 @@ struct Entry {
     /// A short note on it and the animation seconds it appeared.
     note: Option<(String, f64)>,
     lent: Lent,
+    /// Animation seconds it last began waiting untouched, for Labs ›
+    /// Auto-close screenshot cards; none while it can't close itself.
+    idle: Option<f64>,
 }
 
 /// A card open in the editor: the editor draws its shot from where the
@@ -181,6 +190,8 @@ pub(crate) enum CardKey {
     Reveal,
     /// ⌘E: the editor.
     Edit,
+    /// Right-click: Open in Preview (macOS) or the default viewer.
+    Preview,
     /// ⌘W or Escape.
     Close,
     /// Return: the file is already saved, so this closes it. Only the
@@ -249,6 +260,7 @@ impl Cards {
             sharp,
             note: None,
             lent: Lent::No,
+            idle: None,
         });
         self.leaving = None;
         let room = self.screen.1 - 2.0 * INSET;
@@ -302,6 +314,7 @@ impl Cards {
             card.note = None;
             card.sharp = None;
             card.lent = Lent::No;
+            card.idle = None;
             self.closed.push(card);
             if self.closed.len() > RECENT {
                 self.closed.remove(0);
@@ -395,6 +408,7 @@ impl Cards {
         let recording = card.shot.recording.is_some();
         match key {
             CardKey::Edit => self.open(id, tx),
+            CardKey::Preview => files::open_in_preview(path),
             CardKey::Close | CardKey::Keep => self.close(id, tx),
             CardKey::Copy => files::copy(path, recording, self.overlay.clone(), id),
             CardKey::Reveal => files::reveal(&path),
@@ -503,6 +517,12 @@ fn card_size(shot: &Shot) -> (f32, f32) {
 }
 
 fn poll(s: &mut Cards, now: f64, tx: &mut Tx) -> bool {
+    step(s, now, tx, crate::labs::screenshot_auto_close())
+}
+
+/// One poll of the cards at `now`; `auto_close` is Labs › Auto-close
+/// screenshot cards, read each poll so turning it off keeps every card.
+fn step(s: &mut Cards, now: f64, tx: &mut Tx, auto_close: bool) -> bool {
     s.now = now;
     let dt = flight::tick(&mut s.stepped, now);
     let mut changed = false;
@@ -510,6 +530,8 @@ fn poll(s: &mut Cards, now: f64, tx: &mut Tx) -> bool {
     let mut soonest = |at: f64| next = Some(next.map_or(at, |n: f64| n.min(at)));
     let reduced = s.reduced.get();
     let mut flying = false;
+    let hovered = s.hovered;
+    let mut expired = Vec::new();
     let slots = s.slots();
     for (card, (_, slot)) in s.cards.iter_mut().zip(slots) {
         // A card the editor draws holds still in its slot for the shot to
@@ -539,6 +561,33 @@ fn poll(s: &mut Cards, now: f64, tx: &mut Tx) -> bool {
                 soonest(at + NOTE_S);
             }
         }
+        // Only a card left alone counts down: resting in its slot, the
+        // pointer off it, no note on it, and not open in the editor.
+        let waiting = auto_close
+            && card.lent == Lent::No
+            && hovered != Some(card.id)
+            && card.note.is_none()
+            && card.flight.resting();
+        if waiting {
+            let since = *card.idle.get_or_insert(now);
+            if now - since >= AUTO_CLOSE_S {
+                expired.push(card.id);
+            } else {
+                soonest(since + AUTO_CLOSE_S);
+            }
+        } else {
+            card.idle = None;
+        }
+    }
+    if !expired.is_empty() {
+        // Each leaves as ✕ would close it, so Restore Last Capture can
+        // bring it back.
+        for id in expired {
+            s.retire(id);
+        }
+        tx.animated();
+        soonest(now);
+        changed = true;
     }
     if s.cards.is_empty() {
         let at = *s.leaving.get_or_insert(now);
@@ -668,89 +717,6 @@ impl Thumbnail {
             tx.animated();
             tx.wake_after(Duration::ZERO);
         });
-    }
-}
-
-/// What a card does with its file, off the main thread.
-pub(crate) mod files {
-    use std::path::{Path, PathBuf};
-
-    use rune::OverlayHandle;
-
-    use super::Cards;
-    use crate::desktop::i18n::tr;
-
-    /// The file on the clipboard, and a shot's picture with it. Card `id`
-    /// says what was copied once the clipboard has it, or that it wasn't.
-    pub(super) fn copy(
-        path: PathBuf,
-        recording: bool,
-        overlay: Option<OverlayHandle<Cards>>,
-        id: u64,
-    ) {
-        spawn("hex-card-copy", move || {
-            #[cfg(target_os = "macos")]
-            let copied = crate::screenshots::save::copy_saved(&path, recording);
-            #[cfg(not(target_os = "macos"))]
-            let copied: anyhow::Result<()> = {
-                let _ = (&path, recording);
-                Err(anyhow::anyhow!("cards copy on macOS only"))
-            };
-            let note = match copied {
-                Ok(()) => copied_note(recording),
-                Err(error) => {
-                    tracing::warn!(%error, path = %path.display(), "could not copy the capture");
-                    tr("Couldn't copy")
-                }
-            };
-            if let Some(overlay) = overlay {
-                overlay.update(move |s, tx| s.note(id, note.to_owned(), tx));
-            }
-        });
-    }
-
-    /// What a card says once its copy is on the clipboard: a shot's
-    /// picture, or a recording's movie file.
-    pub(super) fn copied_note(recording: bool) -> &'static str {
-        if recording {
-            tr("Movie copied")
-        } else {
-            tr("Copied")
-        }
-    }
-
-    pub(super) fn reveal(path: &Path) {
-        if let Err(error) = std::process::Command::new("open")
-            .arg("-R")
-            .arg(path)
-            .spawn()
-        {
-            tracing::warn!(%error, "could not show the capture in Finder");
-        }
-    }
-
-    pub(crate) fn trash(path: PathBuf) {
-        spawn("hex-card-trash", move || {
-            #[cfg(target_os = "macos")]
-            match crate::screenshots::save::trash(&path) {
-                Ok(()) => {
-                    crate::history::captures::forget(&path);
-                    crate::history::annotations::forget(&path);
-                }
-                Err(error) => {
-                    tracing::warn!(%error, path = %path.display(), "could not trash the capture");
-                    crate::feedback::play(crate::feedback::Tone::Error);
-                }
-            }
-            #[cfg(not(target_os = "macos"))]
-            let _ = path;
-        });
-    }
-
-    fn spawn(name: &str, work: impl FnOnce() + Send + 'static) {
-        if let Err(error) = std::thread::Builder::new().name(name.into()).spawn(work) {
-            tracing::warn!(%error, "could not start {name}");
-        }
     }
 }
 

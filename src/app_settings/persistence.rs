@@ -167,6 +167,7 @@ impl AppSettings {
             }
         };
         crate::labs::apply(&settings.labs);
+        super::chinese::apply_chinese_output(settings.chinese_script, settings.cjk_spacing);
         crate::dictation::vocabulary::apply(&settings.vocabulary, settings.vocabulary_boost);
         #[cfg(not(target_os = "macos"))]
         crate::transcription::local_transcriber::set_device(settings.transcription_device);
@@ -216,7 +217,7 @@ impl AppSettings {
         settings.repair_bare_primary_clicks();
         #[cfg(target_os = "macos")]
         settings.repair_mouse_shortcuts();
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
         settings.repair_special_keys();
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         settings.repair_section_key();

@@ -447,22 +447,22 @@ pub(super) fn opencode_managed() -> bool {
     crate::policy::Policy::current().locks(crate::policy::Lock::OpenCodeProcessing)
 }
 
-/// The Meetings (beta) switch: the opt-in card's only row, and the first row
-/// of Meetings › Settings.
+/// The Meetings switch: the locked card's row under `DisableMeetings`, and the
+/// first row of Meetings › Settings.
 pub(super) fn meetings_toggle(ui: &Ui, p: Paint) -> El {
-    if crate::labs::Feature::Meetings.managed().is_some() {
+    if crate::policy::Policy::current().locks(crate::policy::Lock::Meetings) {
         return super::controls::managed_row(
             p,
             "meetings-enabled",
             Some(Pane::Meetings.icon()),
-            tr("Meetings (beta)"),
+            tr("Meetings"),
         );
     }
     icon_toggle_row(
         p,
         "meetings-enabled",
         Pane::Meetings.icon(),
-        tr("Meetings (beta)"),
+        tr("Meetings"),
         tr("Offer to record calls and save local transcripts"),
         ui.settings.meetings.enabled,
         |ui: &mut Ui| {
@@ -543,6 +543,10 @@ pub(super) fn meetings_settings(ui: &Ui, p: Paint, layer: &mut Vec<El>) -> Vec<E
         // records. Off, the row isn't there and every output is recorded.
         if Feature::MeetingAudioSource.on(&ui.settings) {
             rows.push(meeting_audio_row(ui, p, layer));
+        }
+        // Labs › Meeting radar: watched names or topics for remote turns.
+        if Feature::MeetingRadar.on(&ui.settings) {
+            rows.push(super::meetings::radar_terms::row(ui, p));
         }
         after.extend(summaries_rows(ui, p, layer));
         after.push(retention_row(ui, p, layer).into());
@@ -655,10 +659,12 @@ fn retention_row(ui: &Ui, p: Paint, layer: &mut Vec<El>) -> El {
         tr("Keep meetings"),
         match chosen {
             None => Some(tr(
-                "Moves new meetings' audio, transcripts, and notes to the Trash",
+                "Moves new meetings in Hex to the Trash; exported Markdown stays",
             )),
             Some(MeetingRetention::Forever) => None,
-            Some(_) => Some(tr("Moves audio, transcripts, and notes to the Trash")),
+            Some(_) => Some(tr(
+                "Moves meetings in Hex to the Trash; exported Markdown stays",
+            )),
         },
         control,
     )

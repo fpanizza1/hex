@@ -205,8 +205,7 @@ Numbers said in words are written in digits, as Apple's
 the tagger, so the tagger never removes a number in digits outside a self-correction).
 Parakeet V2 now and then writes a whole sentence in words ("The ratio is five point
 five.", "november twenty second"), mostly in a real voice: 53 of 80 test sentences in
-Ryan's cloned voice against 11 of 80 in macOS voices (macOS 27.2.1,
-`experiments/2026-11-22-hex-numbers`). It writes decimals ("5.5", "3.1.4", "1.2
+Ryan's cloned voice against 11 of 80 in macOS voices (macOS 27.2.1). It writes decimals ("5.5", "3.1.4", "1.2
 million"), percentages ("20%"), numbers from ten up and compounds ("25", "312",
 "15,000"; commas from 10,000, as Apple writes "8000"), years ("1999", "2026"), money
 with "dollars" ("$5", "$15.40"), two to nine before a plural noun or unit ("2 dogs", "6
@@ -255,7 +254,9 @@ and Type as I speak's, the two switches it replaced): **Off**, **In bar** (the d
 or **Into field**. **In bar**: the full keyboard's keys go and the words so far take their place
 under the recording bar (`LiveDictationPreviewView`), the settled words in the keys'
 ink and the tail the recogniser may still change muted, the newest line in view with
-whole lines above it. It takes every touch where the keys were, so nothing types while
+whole lines above it. On the split keyboard (the Duo unfolded) the bar and the words
+keep a centred column no wider than 600 pt, ✕ and ✓ at its end, rather than reaching
+the two halves' edges. It takes every touch where the keys were, so nothing types while
 it shows, and a tap on the words finishes the dictation as ✓ does (✕ is still the only
 way to throw one away). Only a tap, by the keys' own measures: a touch that moves more
 than a key's slop (`FullKeyboardEngine.accentSlop`, 10 pt) or is held as long as a key
@@ -345,10 +346,11 @@ Settings › Dictation's speech model card has **Model: English · Multilingual*
 (`SpeechModelChoice`, `SpeechModelChoiceRow`) under Speech model in keyboard, English
 until Multilingual is picked, on iPhones with 6 GB or more (under that the switch above
 says it needs 6 GB, and the row doesn't show). It moved there from Experiments on
-2026-11-24. Each choice says what it means before anything downloads: English, "For
-English. A 464.4 MB download on Wi-Fi."; Multilingual, its 25 languages by name, "A 632.2 MB
-download on Wi-Fi. Hex dictates them with it too."; both, that other languages
-use Apple's speech recognition and that only the picked model stays on the iPhone. Only the
+2026-11-24. Each choice says what it means before anything downloads: English, "A 464.4 MB
+download on Wi-Fi"; Multilingual, "25 European languages, even mixed in one sentence. A
+632.2 MB download on Wi-Fi." (its languages are no longer named there, since 1.0.5); both,
+"Other languages use Apple's speech recognition. Switching models downloads the new one and
+removes the old." Only the
 picked one is kept, but the other goes only once the picked one is downloaded and has loaded
 once, in Hex or the keyboard (`SpeechModelChoice.unpicked`, checked whenever Hex comes to the
 front and when Hex has loaded the multilingual model; `KeyboardParakeetSettings.hasLoadedOnce`),
@@ -399,7 +401,7 @@ picked and Multilingual again. The keyboard dictates its languages itself, as it
 it once Settings › Dictation › Speech model in keyboard has it loaded there (below), and
 with Apple's speech recognition until then or wherever it can't load. Which model is picked
 never opens Hex (until 2026-11-24, once Hex had it ready, Dictate and the Hex key opened
-Hex for its languages unless the keyboard had it loaded too). Measured on a Mac (`~/dev/experiments/2026-11-21-hex-multilingual-parakeet`):
+Hex for its languages unless the keyboard had it loaded too). Measured on macOS:
 mixed Dutch-English test sentences 7.5% WER against Apple Speech nl-NL's 26.9%,
 pure Dutch 0.9% (0.4%), pure English 0% (0%). Load memory, compile time and speed
 on an iPhone are unmeasured.
@@ -466,8 +468,39 @@ again, or moved, compiles again, so the log calls a load "cold" by its time (5 s
 more), and moving a legacy folder forgets the app's compile record for it
 (`ParakeetCompileRecord.forget`), so V2 says it's optimizing for this iPhone and Ultra
 gets ready beside the engine that dictates. The Settings › Dictation row says what it's doing: downloading,
-downloaded, getting ready in the keyboard, ready, or that the keyboard can't use it now
-(`KeyboardParakeetSettings.keyboardState`, written by the keyboard). Dictating in another
+downloaded, getting ready in the keyboard, ready, or why the keyboard couldn't use it
+(`KeyboardParakeetSettings.keyboardState` and `unavailableReason`, written by the keyboard):
+too little memory left when it last opened ("It tries again the next time it opens"), no
+Neural Engine, or a load that failed or didn't land on the Neural Engine (with **Try again**,
+which has the keyboard drop its compiled copies and load it again at its next open, even in
+the process that set it aside, via `purgesCompiled`). A keyboard limit under 131 MB says this
+iPhone's keyboard doesn't have the memory for it. Until 2026-11-25 all of these read "The
+keyboard can't use it right now", which stayed up after the cause had passed: only the
+keyboard's next load, the switch or removing the model clears what it said, and unlike
+"Getting ready" (3 minutes) it never expires, so each line now says what happens next
+rather than that it's so now. A load still going after `loadPatience` (180 s) is only logged;
+it used to say the keyboard couldn't use it. Every keyboard open that decides not to load
+says why: after a memory warning (in that view controller, or within `reloadAfterWarning`)
+it writes `shortOfMemory` rather than nothing, and a model still loaded says ready again if
+Hex cleared it. Where the plan picks no model (a limit under 131 MB, another language, nothing
+downloaded) the keyboard writes nothing and Hex says why from the same plan: a limit under
+131 MB says so even with the model downloaded, as a download turned on by hand skips the
+hold. A `.unavailable` without a reason can only come from a keyboard before 1.0.5 (the
+reason is written before the state), says nothing true, and Hex forgets it at launch
+(`forgetUnavailableWithoutReason`; TestFlight build 153 on an iPhone 14 showed it), so no
+reason means the keyboard hasn't said anything since: "Downloaded. The keyboard gets it
+ready the next time it opens." The two memory causes carry their numbers where the keyboard
+measured them, whole megabytes rounded down, and stay on the iPhone: "This iPhone's keyboard
+has 118 MB; the model needs 131 MB, …" (the limit it records at each open) and "The keyboard
+had 41 MB free when it last opened; loading the model needs 58 MB, …" (`keyboardStateFree`,
+written with `shortOfMemory` by the budget check, not after a memory warning); without them
+the same words without numbers. A switch turned on by hand downloads at once on any
+connection and whatever space is free, but never where the keyboard measured under 131 MB
+(`KeyboardParakeetDownload.downloads`); before the keyboard has ever opened it still
+downloads at once. Where English's model is on the iPhone and the keyboard is too small for
+it, the line offers **Remove (464 MB)** (the folder's size on disk), which deletes it as
+turning the switch off does, with the switch left on; never by itself, not while Hex
+dictates with that model, and not for Multilingual, which Hex dictates with too. Dictating in another
 language than English, Hinglish included, it says "Only for English dictation." even once
 downloaded: Apple's speech recognition takes that dictation whatever the keyboard last wrote
 (build 147 said "Ready in the keyboard", which reads as Parakeet taking Hinglish). Each dictation logs
@@ -479,7 +512,7 @@ keyboard recording at 56 MB and peaking at 72 MB while V2 transcribed 9.4 s of a
 outside the footprint. Twenty dictations in one keyboard process stayed on V2 with a
 peak of 96 MB, ten hide-and-show cycles and a five-minute hide kept the process and the
 model, a new process reloaded it in 0.3 s, and Ultra peaked at 66 MB (607 MB on the
-Neural Engine). A probe keyboard (`~/dev/experiments/2026-11-22-hex-keyboard-asr/native`)
+Neural Engine). A probe keyboard
 put 60 s of audio at 0.25–0.5 s; on the CPU, four chunks at once passed the limit
 there, so the keyboard never runs that. Linking FluidAudio into the keyboard grows its binary from
 5.9 to 12.6 MB and, with the switch off, its footprint at launch by about 0.2 MB

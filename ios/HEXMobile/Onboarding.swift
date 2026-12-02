@@ -19,6 +19,11 @@ struct OnboardingModel: Equatable {
     /// Whether Hex downloads a model for it: not for Apple's on-device recognizer before iOS 26,
     /// which only needs Speech Recognition allowed.
     var downloads = true
+    /// Whether the keyboard has its own Apple speech model ready, apart from Hex's: where Hex
+    /// dictates with its own model (Parakeet), the keyboard still dictates with Apple's speech
+    /// recognition if only Hex's download failed. Where Hex dictates with Apple's, the
+    /// keyboard follows it (`.followsApp`), and without that model nothing dictates.
+    var keyboardDictates = false
 
     var isReady: Bool { stage == .ready }
 
@@ -59,6 +64,7 @@ struct OnboardingModel: Equatable {
         }
         stage = Self.combine(app, keys)
         downloads = dictation.engineDownloads
+        keyboardDictates = keyboard.state == .ready
         let id: String
         if dictation.isModelReady {
             id = dictation.transcriptionLanguageID
@@ -99,6 +105,7 @@ struct OnboardingModel: Equatable {
 struct OnboardingView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.horizontalSizeClass) private var sizeClass
     let dictation: DictationController
     let monitor: KeyboardSetupMonitor
     let keyboardSpeech: KeyboardSpeechPreparation
@@ -111,10 +118,13 @@ struct OnboardingView: View {
         guard let fixture = OnboardingFixture.current else { return nil }
         let english = SpeechModelUnavailable.interfaceName("en-US")
         if fixture == .failed {
-            return OnboardingModel(
+            var model = OnboardingModel(
                 stage: .failed(String(localized: "Hex couldn't download the speech model. Check your connection and try again.")),
                 language: english
             )
+            // `--keyboard-dictates`: only Hex's own model failed, the keyboard has Apple's.
+            model.keyboardDictates = ProcessInfo.processInfo.arguments.contains("--keyboard-dictates")
+            return model
         }
         if let fraction = fixture.modelFraction {
             return OnboardingModel(
@@ -128,6 +138,14 @@ struct OnboardingView: View {
 
     private var model: OnboardingModel {
         fixtureModel ?? OnboardingModel(dictation: dictation, keyboard: keyboardSpeech)
+    }
+
+    /// The practice step's field matches the keyboard under it in a wide window, so its column
+    /// takes the whole safe area; every other page keeps the column.
+    private var columnWidth: CGFloat? {
+        page == .practice
+            ? HexLayout.practiceColumn(for: sizeClass)
+            : HexLayout.column(for: sizeClass)
     }
 
     var body: some View {
@@ -170,8 +188,8 @@ struct OnboardingView: View {
                 EmptyView()
             }
         }
-        .frame(maxWidth: 500)
-        .padding(.horizontal, 20)
+        .frame(maxWidth: columnWidth)
+        .padding(.horizontal, HexTheme.pageMargin)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .environment(\.onboardingPillSpace, reduceMotion ? nil : pillSpace)
         .task {
@@ -296,7 +314,7 @@ private struct OnboardingSetupPage: View {
                     OnboardingLanguageCapsule(language: model.language)
                     Text("speech model")
                 }
-                .font(.system(size: 15))
+                .font(.body)
                 .foregroundStyle(HexTheme.textMuted)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
@@ -351,7 +369,7 @@ private struct OnboardingDemoPage: View {
             VStack(spacing: 10) {
                 OnboardingTitle("With Hex")
                 Text("Tap the Hex key and say it.")
-                    .font(.system(size: 15))
+                    .font(.body)
                     .foregroundStyle(HexTheme.textMuted)
             }
             .padding(.top, 12)
@@ -369,12 +387,12 @@ private struct OnboardingDemoPage: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 10) {
                 Text(verbatim: "S")
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.callout.weight(.semibold))
                     .foregroundStyle(HexTheme.textBase)
                     .frame(width: 30, height: 30)
                     .background(Color.white.opacity(0.12), in: Circle())
                 Text(verbatim: "Sam")
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.body.weight(.semibold))
                     .foregroundStyle(HexTheme.textBase)
                 Spacer()
             }
@@ -394,7 +412,7 @@ private struct OnboardingDemoPage: View {
                         Text(typed).foregroundStyle(HexTheme.textBase)
                     }
                 }
-                .font(.system(size: 15))
+                .font(.body)
                 .lineLimit(1)
                 Spacer(minLength: 8)
                 // The Hex key, lit while it listens.
@@ -418,7 +436,7 @@ private struct OnboardingDemoPage: View {
         HStack {
             if mine { Spacer(minLength: 40) }
             Text(text)
-                .font(.system(size: 15))
+                .font(.body)
                 .foregroundStyle(mine ? HexTheme.textContrast : HexTheme.textBase)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
@@ -486,7 +504,7 @@ private struct OnboardingPermissionsPage: View {
             VStack(spacing: 10) {
                 OnboardingTitle("Let Hex hear you")
                 Text("Hex listens only after you tap the Hex key.")
-                    .font(.system(size: 15))
+                    .font(.body)
                     .foregroundStyle(HexTheme.textMuted)
                     .multilineTextAlignment(.center)
             }
@@ -537,7 +555,7 @@ private struct OnboardingPermissionsPage: View {
                         .transition(.opacity)
                 }
             }
-            .font(.system(size: 13))
+            .font(.subheadline)
             .foregroundStyle(HexTheme.textMuted)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 4)
@@ -603,12 +621,17 @@ struct OnboardingModelWait: View {
 
     var body: some View {
         VStack(spacing: 14) {
-            OnboardingTitle("Almost ready")
-            Text("Getting the speech model ready.")
-                .font(.system(size: 15))
-                .foregroundStyle(HexTheme.textMuted)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
+            // A failed download says so above its message, rather than that it's getting ready.
+            if model.isFailed {
+                OnboardingTitle(model.downloads ? "Download failed" : "Speech recognition isn't ready")
+            } else {
+                OnboardingTitle("Almost ready")
+                Text("Getting the speech model ready.")
+                    .font(.body)
+                    .foregroundStyle(HexTheme.textMuted)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
             if case .failed(let message) = model.stage {
                 OnboardingFailure(message: message, onRetry: onRetry)
@@ -627,7 +650,7 @@ struct OnboardingModelWait: View {
                         Text(model.fraction, format: .percent.precision(.fractionLength(0)))
                             .monospacedDigit()
                     }
-                    .font(.system(size: 13))
+                    .font(.subheadline)
                     .foregroundStyle(HexTheme.textMuted)
                 }
                 .frame(maxWidth: 260)
@@ -637,8 +660,10 @@ struct OnboardingModelWait: View {
             if model.isFailed || stalled {
                 VStack(spacing: 6) {
                     OnboardingQuietButton(title: "Continue without a model", action: onWithoutModel)
-                    Text(model.downloads ? "Dictation won't work until the speech model downloads." : "Dictation won't work until speech recognition is ready.")
-                        .font(.system(size: 13))
+                    Text(model.keyboardDictates
+                        ? "The Hex keyboard dictates with Apple's speech recognition until it downloads."
+                        : model.downloads ? "Dictation won't work until the speech model downloads." : "Dictation won't work until speech recognition is ready.")
+                        .font(.subheadline)
                         .foregroundStyle(HexTheme.textFaint)
                         .multilineTextAlignment(.center)
                 }
@@ -715,7 +740,7 @@ private struct OnboardingPracticePage: View {
                     HStack(alignment: .center, spacing: 10) {
                         if complete {
                             Image(systemName: "checkmark.circle.fill")
-                                .font(.system(size: 24, weight: .medium))
+                                .font(.title2.weight(.medium))
                                 .foregroundStyle(HexTheme.success)
                                 .transition(.opacity.combined(with: .scale(scale: 0.9)))
                         }
@@ -731,14 +756,14 @@ private struct OnboardingPracticePage: View {
                             Text("Switch to Hex with \(Image(systemName: "globe")), then tap the Hex key.")
                         }
                     }
-                    .font(.system(size: 15))
+                    .font(.body)
                     .foregroundStyle(HexTheme.textMuted)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, -8)
                     .onboardingStagger(2)
 
                     TextField("Say anything…", text: $text, axis: .vertical)
-                        .font(.system(size: 17))
+                        .font(.body)
                         .foregroundStyle(HexTheme.textBase)
                         .focused($fieldFocused)
                         .lineLimit(2...5)
@@ -893,11 +918,11 @@ private struct OnboardingPracticePage: View {
     private func practiceNote(icon: String, _ text: Text) -> some View {
         HStack(alignment: .top, spacing: 8) {
             Image(systemName: icon)
-                .font(.system(size: 13, weight: .medium))
+                .font(.subheadline.weight(.medium))
                 .padding(.top, 1)
             text
         }
-        .font(.system(size: 13))
+        .font(.subheadline)
         .foregroundStyle(HexTheme.textMuted)
         .padding(.horizontal, 4)
         .transition(.opacity)
@@ -913,11 +938,11 @@ private struct OnboardingPracticePage: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .top, spacing: 10) {
                 Image(systemName: "exclamationmark.circle.fill")
-                    .font(.system(size: 16, weight: .medium))
+                    .font(.body.weight(.medium))
                     .foregroundStyle(HexTheme.warmMic)
                     .padding(.top, 1)
                 Text("Turn on Allow Full Access")
-                    .font(.system(size: 15, weight: .medium))
+                    .font(.body.weight(.medium))
                     .foregroundStyle(HexTheme.textBase)
             }
             .accessibilityElement(children: .combine)
@@ -933,6 +958,30 @@ private struct OnboardingPracticePage: View {
 
 // MARK: - Hex is ready
 
+/// What's left on page 6, first what matters most.
+enum OnboardingLeft: Equatable {
+    case nothing
+    case model
+    case microphone
+    case keyboard
+    case fullAccess
+
+    static func resolve(modelReady: Bool, microphoneGranted: Bool, keyboardAdded: Bool?, fullAccessOn: Bool) -> Self {
+        if !modelReady { return .model }
+        if !microphoneGranted { return .microphone }
+        if keyboardAdded == false { return .keyboard }
+        if !fullAccessOn { return .fullAccess }
+        return .nothing
+    }
+
+    /// Try again goes back to the practice: worth it once Settings has the microphone or the
+    /// keyboard, or to use the keyboard once for Full Access. Not on "Hex is ready", with
+    /// nothing left, nor while the model gets ready, whose card has its own Try again.
+    var offersTryAgain: Bool {
+        self == .microphone || self == .keyboard || self == .fullAccess
+    }
+}
+
 /// Page 6. "Hex is ready" only once every step is done (the model included); until then it
 /// says what's left. Start using Hex never waits on it (App Review 5.1.1(iv)).
 private struct OnboardingReadyPage: View {
@@ -943,20 +992,13 @@ private struct OnboardingReadyPage: View {
     let onTryAgain: () -> Void
     let onStart: () -> Void
 
-    private enum Left {
-        case nothing
-        case model
-        case microphone
-        case keyboard
-        case fullAccess
-    }
-
-    private var left: Left {
-        if !model.isReady { return .model }
-        if monitor.microphone != .granted { return .microphone }
-        if monitor.keyboardAdded == false { return .keyboard }
-        if !monitor.fullAccessOn { return .fullAccess }
-        return .nothing
+    private var left: OnboardingLeft {
+        OnboardingLeft.resolve(
+            modelReady: model.isReady,
+            microphoneGranted: monitor.microphone == .granted,
+            keyboardAdded: monitor.keyboardAdded,
+            fullAccessOn: monitor.fullAccessOn
+        )
     }
 
     var body: some View {
@@ -974,7 +1016,7 @@ private struct OnboardingReadyPage: View {
                         }
                         OnboardingTitle(left == .nothing ? "Hex is ready" : "Almost ready")
                         subtitle
-                            .font(.system(size: 15))
+                            .font(.body)
                             .foregroundStyle(HexTheme.textMuted)
                             .multilineTextAlignment(.center)
                             .fixedSize(horizontal: false, vertical: true)
@@ -988,7 +1030,7 @@ private struct OnboardingReadyPage: View {
             }
             .onboardingStagger(1)
             Spacer(minLength: 24)
-            if left != .model {
+            if left.offersTryAgain {
                 OnboardingQuietButton(title: "Try again", action: onTryAgain)
                     .padding(.bottom, 8)
                     .onboardingStagger(2)

@@ -10,6 +10,7 @@ use color_eyre::eyre::eyre;
 
 use crate::app_settings::AppSettings;
 use crate::audio::linger::MicrophoneLinger;
+use crate::audio::silent_stream::reopen_silent_stream;
 use crate::audio::{CaptureInstant, RecoveringAudioInput, RecoveringAudioInputEvent};
 use crate::control::{PrintReply, PrintedTranscript};
 use crate::desktop::events::{
@@ -33,13 +34,11 @@ const UPDATE_INTERVAL: Duration = Duration::from_millis(20);
 mod gap;
 mod output;
 mod shortcuts;
-mod silence;
 mod typing;
 
 use gap::{ChunkStep, StreamClock, chunk_step};
 pub(crate) use output::DictationOutput;
 use shortcuts::{reregister, shortcuts};
-use silence::reopen_silent_stream;
 use typing::CaptureTyping;
 
 struct Job {
@@ -478,6 +477,9 @@ pub(crate) fn run(
         timestamp_ms: now_ms(),
     })?;
     emit_state(&mut events, VoiceState::Listening, &device_label)?;
+    // Labs › Clean up what I say v2: warm the ONNX model as Hex starts so the
+    // first dictation finds it loaded.
+    crate::dictation::cleanup::prepare();
     println!(
         "{}",
         readiness_message(
@@ -739,9 +741,11 @@ pub(crate) fn run(
                         Finish::Discard => service.complete(id, Err("capture-discarded".into())),
                         Finish::Transcribe(mut clip) => {
                             service.transcribing(id, clip.duration_ms());
-                            match engine
-                                .finish(clip.take_stream(), clip.into_transcription_samples())
-                            {
+                            match engine.finish(
+                                clip.take_stream(),
+                                clip.take_pause_chunks(),
+                                clip.into_transcription_samples(),
+                            ) {
                                 Ok(transcript) => {
                                     let results = service_results.clone();
                                     thread::spawn(move || {
@@ -791,15 +795,8 @@ pub(crate) fn run(
                         print.send(PrintedTranscript::NotRecording);
                     }
                 }
-                // Annotate records the narration itself: while it records,
-                // dictation starts nothing, unless Labs › Dictate while
-                // annotating lets it dictate as usual. The desktop already
-                // took the keys, so nothing reaches the app.
-                HotkeyEvent::Start { .. }
-                    if !crate::labs::dictate_while_annotating()
-                        && capture_host
-                            .as_mut()
-                            .is_some_and(|host| host.recording_since(&timeline).is_some()) => {}
+                // An Annotate capture never takes the shortcut: it dictates
+                // as usual while the capture records.
                 HotkeyEvent::Start { flavour, command }
                     if !capture.is_recording() && !start_pending =>
                 {
@@ -807,6 +804,9 @@ pub(crate) fn run(
                     if input.is_recovering() || input.is_stalled() {
                         input.retry_now();
                     }
+                    // Labs › Clean up what I say v2: load the ONNX model behind
+                    // the person talking when the lab is on.
+                    crate::dictation::cleanup::prepare();
                     recording_flavour = flavour;
                     recording_by_shortcut = !command;
                     // Labs › Stop phrase: a new capture listens for the phrase
@@ -1425,6 +1425,7 @@ fn submit_capture(
         Finish::Transcribe(mut clip) => {
             let audio_ms = clip.duration_ms();
             let stream = clip.take_stream();
+            let pause_chunks = clip.take_pause_chunks();
             let samples = clip.into_transcription_samples();
             let language = engine
                 .held_selection()
@@ -1432,7 +1433,7 @@ fn submit_capture(
                 .language;
             let recording = crate::history::Recording::keep(&samples);
             let job = OutputJob::Dictation(Box::new(Job {
-                transcript: engine.finish(stream, samples)?,
+                transcript: engine.finish(stream, pause_chunks, samples)?,
                 context,
                 audio_ms,
                 language,

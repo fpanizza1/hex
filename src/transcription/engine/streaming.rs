@@ -36,17 +36,17 @@ impl StreamFeed for transcribe_cpp::Stream<'_> {
 
     fn finalize(&mut self) -> Result<String, String> {
         transcribe_cpp::Stream::finalize(self).map_err(|error| error.to_string())?;
-        let text = self.text().full.trim().to_string();
+        let text = crate::transcription::cjk_spacing::tidy(self.text().full.trim());
         // A subtitle credit the model appended at the end (#1141).
         Ok(crate::transcription::subtitle_credits::strip(&text).map_or(text, |(kept, _)| kept))
     }
 
     fn partial(&self) -> Partial {
         let text = self.text();
-        Partial {
+        crate::transcription::cjk_spacing::tidy_partial(Partial {
             stable: text.committed.trim_start().to_string(),
             tentative: text.tentative,
-        }
+        })
     }
 
     fn text_start_ms(&self) -> Option<u64> {
@@ -156,6 +156,8 @@ pub(super) fn stream_trailing_silence(model: &Model) -> usize {
 /// sentence punctuation before it is trusted: Unified English's chunked
 /// decode drops the full stop or question mark its whole-clip run keeps often
 /// enough that the clip decides instead (issue 1933). Applies on every OS.
+/// Only a dictation showing live words opens such a stream: without them the
+/// stream's finalize is pure added latency before the whole clip runs.
 pub(super) fn stream_requires_closing_mark(model: &Model) -> bool {
     model.stream_requires_closing_mark()
 }
@@ -598,9 +600,10 @@ pub(super) fn drive_stream(
                 let _ = reply.send(Err(PREEMPTED.into()));
             }
             Command::Cancel { stream: s } if s == id => return StreamEnd::Cancelled,
-            Command::Cancel { .. } => {}
+            Command::Cancel { .. } | Command::CancelChunks { .. } => {}
             Command::Finish {
                 stream: Some(s),
+                pause_chunks: _,
                 clip,
                 offline,
                 job,
@@ -657,7 +660,7 @@ pub(super) fn drive_yielding(
             Command::Background { work, .. } => work(None),
             foreground @ Command::Foreground { .. } => deferred.push_back(foreground),
             Command::Cancel { stream: s } if s == id => return None,
-            Command::Cancel { .. } => {}
+            Command::Cancel { .. } | Command::CancelChunks { .. } => {}
             Command::FinishYielding { stream: s, reply } if s == id => {
                 let _ = reply.send(stream.finalize());
                 return None;

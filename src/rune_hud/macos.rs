@@ -159,13 +159,33 @@ fn apply_behavior(panel: &NSWindow) {
     panel.setCollectionBehavior(intended_behavior());
 }
 
-/// Orders the panel out, applies its behaviors, and orders it back in
-/// regardless, so the window server applies them to whichever Space is active.
+/// The behaviors a re-home orders the panel in with: the intended ones with
+/// `MoveToActiveSpace` in place of `CanJoinAllSpaces` (AppKit takes only one
+/// of the two). Writing the intended mask back does not move a panel the
+/// window server has tied to one Space, notably another application's
+/// full-screen Space while Hex is a Regular (Dock) app (#2875); ordering it in
+/// with this one should put it on the active Space, as AppKit documents for
+/// `MoveToActiveSpace` (not yet observed fixing #2875 on hardware).
+fn pull_behavior() -> NSWindowCollectionBehavior {
+    let all_spaces = NSWindowCollectionBehavior::CanJoinAllSpaces.0;
+    NSWindowCollectionBehavior(
+        (intended_behavior().0 & !all_spaces) | NSWindowCollectionBehavior::MoveToActiveSpace.0,
+    )
+}
+
+/// Orders the panel out, orders it back in regardless with
+/// [`pull_behavior`] so it should land on whichever Space is active, then
+/// writes the intended behaviors so it joins every Space from there. That
+/// write has no clear first, unlike [`apply_behavior`]: the mask is
+/// [`pull_behavior`] at that point, so the write is a change AppKit applies,
+/// and a clear would leave the shown panel without `FullScreenAuxiliary` on
+/// another application's full-screen Space, which could move it off again.
 /// This reorders the panel but leaves Rune's presence state and alpha alone.
 fn rehome_panel(panel: &NSWindow) {
     panel.orderOut(None);
-    apply_behavior(panel);
+    panel.setCollectionBehavior(pull_behavior());
     panel.orderFrontRegardless();
+    panel.setCollectionBehavior(intended_behavior());
 }
 
 /// The pump's handle on the HUD (main thread).
@@ -212,9 +232,13 @@ impl DictationIndicatorUi {
         if !animating {
             return;
         }
-        self.hud.overlay.update_if(|hud, _| {
+        let pointer = crate::labs::liquid_glass_hud().then(|| {
+            let p = NSEvent::mouseLocation();
+            (p.x, p.y)
+        });
+        self.hud.overlay.update_if(move |hud, _| {
             hud.sync_placement();
-            false
+            hud.sync_pointer_hover(pointer)
         });
     }
 
@@ -282,9 +306,9 @@ impl DictationIndicatorUi {
     /// Puts a shown HUD back on the active Space. Changing the activation
     /// policy (the Dock icon follows Settings) can tie Rune's panel to one
     /// Space while AppKit still reports `CanJoinAllSpaces`, and Rune repairs
-    /// that only as its panel shows (#1084). Clearing the mask and setting the
-    /// intended one back makes the window server apply it again; the panel is
-    /// ordered out and back in, so this reorders the panel but leaves Rune's
+    /// that only as its panel shows (#1084). The panel is ordered out and back
+    /// in with `MoveToActiveSpace`, then given the intended mask again
+    /// ([`rehome_panel`], #2875), so this reorders the panel but leaves Rune's
     /// presence state and alpha alone. The window server applies that later,
     /// so an attempt is judged, and logged, only on a later tick: one that
     /// still finds the panel elsewhere after [`rehome::wait`] counts it and
@@ -353,6 +377,51 @@ impl Hud {
         }
     }
 
+    /// Keeps `OverlayInput::None` on every normal press while Labs › Liquid Glass
+    /// HUD is off or the pointer is outside the pill, flipping to
+    /// `OverlayInput::Regions` and requesting one `view()` update only while
+    /// recording with the lab on and the pointer inside the ~8 pt halo.
+    pub(super) fn sync_pointer_hover(&mut self, pointer: Option<(f64, f64)>) -> bool {
+        let Some(pointer) = pointer.filter(|_| self.can_hover_lock()) else {
+            let changed = self.hover.hovered || self.hover.input_mode != rune::OverlayInput::None;
+            self.hover.disarm(self.this.as_ref());
+            if changed {
+                self.animating.store(true, Ordering::Release);
+            }
+            return changed;
+        };
+        let inside = self.pointer_in_hover_halo(pointer);
+        let was_hovered = self.hover.hovered;
+        let want_input = if inside {
+            rune::OverlayInput::Regions
+        } else {
+            rune::OverlayInput::None
+        };
+        let input_changed = self.hover.set_input(want_input, self.this.as_ref());
+        self.hover.hovered = inside;
+        super::hover_lock::set_pointer_over_hud(inside);
+        if inside != was_hovered || input_changed {
+            self.animating.store(true, Ordering::Release);
+            return true;
+        }
+        false
+    }
+
+    fn pointer_in_hover_halo(&self, pointer: (f64, f64)) -> bool {
+        let (Some(placed), Some(drawn)) = (self.placed(), self.drawn.as_ref()) else {
+            return false;
+        };
+        let (wx, wy) = super::hover_lock::screen_to_window(placed.top_left, pointer);
+        let geom = super::hover_lock::WingGeom::compute(
+            drawn,
+            self.layout,
+            true,
+            self.hover.progress(),
+            self.hover.hovered,
+        );
+        super::hover_lock::rect_contains(geom.hover_sensor, wx, wy)
+    }
+
     /// With the HUD hidden, the live text starts where its plate would sit
     /// under the menu bar.
     pub(super) fn place_live_text_without_hud(&self) {
@@ -403,15 +472,25 @@ impl Hud {
             let pointer = NSEvent::mouseLocation();
             hud_placement::near_pointer(&metrics, content, (pointer.x, pointer.y))
         });
-        let placed = follow.or(ears).unwrap_or_else(|| {
-            hud_placement::place(
-                tuning.placement,
+        let bottom = self.position == IndicatorPosition::Bottom;
+        let gap = crate::labs::hud_bottom_gap();
+        // Beside the pointer it isn't on an edge; on one, the overlay dock
+        // moves it past the meeting capsules and Annotate's surfaces there.
+        let placed = match follow {
+            Some(placed) => {
+                super::dock::release();
+                placed
+            }
+            None => super::dock::clear(
+                ears.unwrap_or_else(|| {
+                    hud_placement::place(tuning.placement, &metrics, content, bottom, gap)
+                }),
                 &metrics,
                 content,
-                self.position == IndicatorPosition::Bottom,
-                crate::labs::hud_bottom_gap(),
-            )
-        });
+                display,
+                || hud_placement::place(Default::default(), &metrics, content, bottom, gap),
+            ),
+        };
         set_live_text(live_text_beside(&placed, &metrics, content, primary_top));
         // `placed` carries the display's absolute coordinates, so moving the
         // pointer to another display changes it (a mirrored set is one

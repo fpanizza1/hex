@@ -25,6 +25,7 @@ use scrawl_capture::{Router, RouterConfig, RouterDirs, RuleKind, Undone};
 
 use super::{SharedOutcomes, lock};
 
+mod last_pick;
 mod opencode;
 mod preparation;
 pub(crate) mod rule_match;
@@ -449,6 +450,9 @@ struct Routed {
     rule: Option<(RuleKind, String)>,
     /// Structured match scope for the post-send `Always…` configurator.
     rule_match: Option<RuleMatch>,
+    /// What a hand pick of this capture is remembered under (Labs › Suggest
+    /// the last session).
+    pick_key: Option<String>,
     candidates: Vec<smart::Candidate>,
     answer: RouteAnswer,
     /// The send, hold, delivery, and undo lifecycle; [`CaptureRoute::delivery`]
@@ -693,6 +697,7 @@ impl Worker {
             .as_mut()
             .is_some_and(|current| current.send.cancel_scheduled())
         {
+            last_pick::cancelled(self.current.as_ref());
             self.publish();
             return;
         }
@@ -704,6 +709,7 @@ impl Worker {
             forget_rule(&saved);
         }
         if self.take_back() {
+            last_pick::taken_back(self.current.as_ref());
             self.publish();
         }
     }
@@ -806,6 +812,7 @@ impl Worker {
             "capture sent"
         );
         let saved = if outcome.succeeded_or_queued() {
+            last_pick::sent(current, via == Some("chosen"), &dest);
             rule_spec.and_then(persist_rule)
         } else {
             None
@@ -1199,11 +1206,14 @@ fn answer_for(
             smart::Source::Rule | smart::Source::AppRule | smart::Source::TerminalRule,
         )) => Some(AutoSendBy::Rule),
         Some(smart::Basis::Jev) if jev_auto_send => Some(AutoSendBy::Jev),
+        // Labs › Repeat the last send: a pick made minutes ago.
+        _ if last_pick::sends(to) => Some(AutoSendBy::LastPick),
         _ => None,
     };
     let mut answered = match decided {
         // Saved site, terminal, or app rules always auto-send; confident Jev
-        // picks auto-send only when `Auto-send with Jev` is enabled.
+        // picks auto-send only when `Auto-send with Jev` is enabled, and a
+        // pick made minutes ago only with Labs › Repeat the last send.
         Decided::Judged(smart::Decision::Send { to, instead }) if auto_by(&to).is_some() => {
             let by = auto_by(&to).expect("checked");
             let dest = smart::destination_of(&to, url);
@@ -1311,6 +1321,7 @@ fn why(via: &str) -> &str {
         "document" => "same file",
         "app" => "same app",
         "title" => "same window",
+        "last-pick" => "last one went here",
         "weighed" => "recent",
         _ => "",
     }
@@ -1496,6 +1507,7 @@ fn now_ms() -> u64 {
 
 #[cfg(test)]
 mod tests {
+    use super::super::CaptureEnd;
     use super::*;
 
     fn candidate(id: &str, title: &str, updated_ms: u64) -> smart::Candidate {
@@ -1800,17 +1812,17 @@ mod tests {
         ));
     }
 
-    /// The Air's first sends: Studio's OpenCode couldn't read the contact
-    /// sheet yet, and the capsule said only "couldn't reach SEER".
+    /// When OpenCode cannot read the contact sheet yet, report the attachment
+    /// error instead of a generic connection failure.
     #[test]
     fn a_failed_send_says_what_went_wrong() {
-        let unread = "OpenCode said: Unable to read attachment: file:///Users/alex/Library/\
+        let unread = "OpenCode said: Unable to read attachment: file:///Users/example/Library/\
                       Application%20Support/scrawl/captures/1.scrawl/contact-sheet.png: \
                       OpenCode API failed: HTTP 400 Bad Request";
         assert_eq!(send_why(unread, false), FILES_UNSEEN);
         assert_eq!(
             send_why(unread, true),
-            "Unable to read attachment: file:///Users/alex/Library/Applic…"
+            "Unable to read attachment: file:///Users/example/Library/App…"
         );
         let cases = [
             (
@@ -2147,7 +2159,7 @@ mod tests {
                 let outcomes = SharedOutcomes::default();
                 let mut worker = worker(outcomes.clone());
                 let bundle = written("com.example.board");
-                lock(&outcomes).fail(bundle.clone(), "test".into());
+                lock(&outcomes).settle(bundle.clone(), CaptureEnd::Failed("test".into()));
                 let started = Instant::now();
                 worker.written(bundle, look);
                 assert!(started.elapsed() < Duration::from_millis(200));
@@ -2213,7 +2225,7 @@ mod tests {
                         let mut worker = worker(outcomes.clone());
                         worker.forward = post;
                         let bundle = written("com.example.browser");
-                        lock(&outcomes).fail(bundle.clone(), "test".into());
+                        lock(&outcomes).settle(bundle.clone(), CaptureEnd::Failed("test".into()));
                         worker.written(bundle.clone(), look);
                         assert!(worker.current.as_ref().unwrap().sent_session().is_none());
                         worker.hold(true);
@@ -2271,7 +2283,7 @@ mod tests {
             let outcomes = SharedOutcomes::default();
             let mut worker = worker(outcomes.clone());
             let bundle = written("com.example.board");
-            lock(&outcomes).fail(bundle.clone(), "test".into());
+            lock(&outcomes).settle(bundle.clone(), CaptureEnd::Failed("test".into()));
             worker.written(bundle.clone(), look);
             // The local read saw nothing, so the rule's send is due at once.
             worker
@@ -2322,7 +2334,7 @@ mod tests {
             let outcomes = SharedOutcomes::default();
             let mut worker = worker(outcomes.clone());
             let bundle = written("com.example.board");
-            lock(&outcomes).fail(bundle.clone(), "test".into());
+            lock(&outcomes).settle(bundle.clone(), CaptureEnd::Failed("test".into()));
             worker.written(bundle.clone(), look);
             // As if the local read found no rule yet, and its hold ran out
             // while the capsule still said nothing.
@@ -2374,7 +2386,7 @@ mod tests {
             let mut worker = worker(outcomes.clone());
             worker.forward = post;
             let bundle = written("com.example.board");
-            lock(&outcomes).fail(bundle.clone(), "test".into());
+            lock(&outcomes).settle(bundle.clone(), CaptureEnd::Failed("test".into()));
             worker.written(bundle.clone(), look);
             worker.hold(true);
             // Its window ran out while the pointer was on the capsule.
@@ -2429,10 +2441,10 @@ mod tests {
             let mut worker = worker(outcomes.clone());
             worker.forward = post;
             let first = written("com.example.board");
-            lock(&outcomes).fail(first.clone(), "test".into());
+            lock(&outcomes).settle(first.clone(), CaptureEnd::Failed("test".into()));
             worker.written(first.clone(), look);
             let second = written("com.example.other");
-            lock(&outcomes).fail(second.clone(), "test".into());
+            lock(&outcomes).settle(second.clone(), CaptureEnd::Failed("test".into()));
             let (look, later) = held_look(router_with(|_| {}), look::Live::default());
             worker.written(second.clone(), look);
             assert_eq!(worker.older.len(), 1);
@@ -2465,7 +2477,7 @@ mod tests {
             let outcomes = SharedOutcomes::default();
             let mut worker = worker(outcomes.clone());
             let bundle = written("com.example.board");
-            lock(&outcomes).fail(bundle.clone(), "test".into());
+            lock(&outcomes).settle(bundle.clone(), CaptureEnd::Failed("test".into()));
             worker.written(bundle.clone(), look);
             let (updates, pending) = preparation::fed();
             worker.pending = Some(pending);
@@ -2541,7 +2553,7 @@ mod tests {
             let outcomes = SharedOutcomes::default();
             let mut worker = worker(outcomes.clone());
             let bundle = written("com.example.board");
-            lock(&outcomes).fail(bundle.clone(), "test".into());
+            lock(&outcomes).settle(bundle.clone(), CaptureEnd::Failed("test".into()));
             worker.written(bundle.clone(), look);
             worker.chosen("ses_home", false);
             let _ = found.send(Some(look::Live::default()));
@@ -2929,7 +2941,10 @@ mod tests {
             let a = written("com.brave.Browser");
             let look = look_with(context, router_with(|_| {}), senses(dev_tab)).unwrap();
             // B, started while A was looked at, is written first.
-            lock(&outcomes).fail(written("com.example.board"), "test".into());
+            lock(&outcomes).settle(
+                written("com.example.board"),
+                CaptureEnd::Failed("test".into()),
+            );
             worker.written(a.clone(), look);
             settle(&mut worker);
             assert!(worker.resolve("BOARD").is_none(), "the capsule shows B");
@@ -2954,7 +2969,7 @@ mod tests {
             let outcomes = SharedOutcomes::default();
             let mut worker = worker(outcomes.clone());
             let bundle = written("com.brave.Browser");
-            lock(&outcomes).fail(bundle.clone(), "test".into());
+            lock(&outcomes).settle(bundle.clone(), CaptureEnd::Failed("test".into()));
             let look = look_with(context, router_with(|_| {}), senses(dev_tab)).unwrap();
             worker.written(bundle, look);
             settle(&mut worker);
@@ -3051,7 +3066,7 @@ mod tests {
                 let outcomes = SharedOutcomes::default();
                 let mut worker = worker(outcomes.clone());
                 let bundle = written("com.example.board");
-                lock(&outcomes).fail(bundle.clone(), "test".into());
+                lock(&outcomes).settle(bundle.clone(), CaptureEnd::Failed("test".into()));
                 worker.written(bundle.clone(), look);
                 found.send(Some(live)).unwrap();
                 settle(&mut worker);
@@ -3095,7 +3110,7 @@ mod tests {
             let mut worker = worker(outcomes.clone());
             worker.forward = offline;
             let bundle = written("com.brave.Browser");
-            lock(&outcomes).fail(bundle.clone(), "test".into());
+            lock(&outcomes).settle(bundle.clone(), CaptureEnd::Failed("test".into()));
             let look = look_with(context, router_with(|_| {}), senses(dev_tab)).unwrap();
             worker.written(bundle.clone(), look);
             settle(&mut worker);
@@ -3154,7 +3169,7 @@ mod tests {
             let mut worker = worker(outcomes.clone());
             worker.forward = offline;
             let bundle = written("com.brave.Browser");
-            lock(&outcomes).fail(bundle.clone(), "test".into());
+            lock(&outcomes).settle(bundle.clone(), CaptureEnd::Failed("test".into()));
             let look = look_with(context, router_with(|_| {}), senses(dev_tab)).unwrap();
             worker.written(bundle.clone(), look);
             settle(&mut worker);
@@ -3198,7 +3213,7 @@ mod tests {
             let outcomes = SharedOutcomes::default();
             let mut worker = worker(outcomes.clone());
             worker.forward = offline;
-            lock(&outcomes).fail(dir.clone(), "test".into());
+            lock(&outcomes).settle(dir.clone(), CaptureEnd::Failed("test".into()));
             let (look, found) = held_look(router, look::Live::default());
             let _ = found.try_send(Some(look::Live::default()));
             worker.written(dir.clone(), look);

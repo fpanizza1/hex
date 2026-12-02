@@ -297,7 +297,7 @@ pub const KNOWN_MEETING_PROVIDERS: [(&str, &str); 8] = [
 ];
 
 /// The other call services Hex names and offers, by the same provider keys.
-pub const MORE_MEETING_PROVIDERS: [(&str, &str); 10] = [
+pub const MORE_MEETING_PROVIDERS: [(&str, &str); 41] = [
     ("org.whispersystems.signal-desktop", "Signal"),
     ("ru.keepcoder.Telegram", "Telegram"),
     ("com.tencent.xinWeChat", "WeChat"),
@@ -308,6 +308,37 @@ pub const MORE_MEETING_PROVIDERS: [(&str, &str); 10] = [
     ("voice.google.com", "Google Voice"),
     ("messenger.com", "Messenger"),
     ("web.groupme.com", "GroupMe"),
+    ("app.tuple.app", "Tuple"),
+    ("com.ringcentral.glip", "RingCentral"),
+    ("com.electron.dialpad", "Dialpad"),
+    ("com.logmein.goto", "GoTo"),
+    ("com.electron.8x8---virtual-office", "8x8 Work"),
+    ("com.tencent.meeting", "Tencent Meeting"),
+    ("com.tencent.tencentmeeting", "VooV Meeting"),
+    ("com.electron.lark", "Feishu"),
+    ("com.larksuite.larkApp", "Lark"),
+    ("com.alibaba.DingTalkMac", "DingTalk"),
+    ("com.tencent.WeWorkMac", "WeCom"),
+    ("io.aircall.workspace", "Aircall"),
+    ("ca.illusive.openphone", "Quo"),
+    ("Mattermost.Desktop", "Mattermost"),
+    ("com.nextcloud.talk.mac", "Nextcloud Talk"),
+    ("com.viber.osx", "Viber"),
+    ("com.kakao.KakaoTalkMac", "KakaoTalk"),
+    ("com.vng.zalo", "Zalo"),
+    ("inc.wonder.roam", "Roam"),
+    ("whereby.com", "Whereby"),
+    ("meet.jit.si", "Jitsi Meet"),
+    ("app.cal.com", "Cal.com Video"),
+    ("talk.brave.com", "Brave Talk"),
+    ("daily.co", "Daily"),
+    ("meet.livekit.io", "LiveKit Meet"),
+    ("chat.google.com", "Google Chat"),
+    ("doxy.me", "Doxy.me"),
+    ("video.simplepractice.com", "SimplePractice"),
+    ("gong.io", "Gong"),
+    ("app.coderpad.io", "CoderPad"),
+    ("app.karat.io", "Karat"),
 ];
 
 /// What Hex does when it detects a call from a provider. Shown as Ask each
@@ -393,7 +424,7 @@ impl MeetingSettings {
     /// Whether meetings may record and process: always in developer builds,
     /// otherwise once turned on, and never under a managed lock.
     pub fn available(&self) -> bool {
-        crate::labs::Feature::Meetings.managed().is_none()
+        !crate::policy::Policy::current().locks(crate::policy::Lock::Meetings)
             && (crate::DEVELOPER_FEATURES_ENABLED || self.enabled)
     }
 
@@ -440,9 +471,10 @@ pub fn meetings_enabled() -> bool {
 
 /// Why meetings can't record now.
 pub fn meetings_off_reason() -> &'static str {
-    match crate::labs::Feature::Meetings.managed() {
-        Some(lock) => lock.refusal(),
-        None => "Meetings are off; turn them on with `hex settings set meetings.enabled on`",
+    if crate::policy::Policy::current().locks(crate::policy::Lock::Meetings) {
+        crate::policy::Lock::Meetings.refusal()
+    } else {
+        "Meetings are off; turn them on with `hex settings set meetings.enabled on`"
     }
 }
 

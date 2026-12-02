@@ -12,11 +12,12 @@ use super::{
 };
 use crate::desktop::i18n::tr;
 use crate::rune_ui::controls::Paint;
+use crate::rune_ui::glass;
 
 static CLOSE: &rune::Icon = &rune_theme_opencode::icons::CLOSE;
 
 pub(crate) fn view(s: &Cards, cx: &mut Cx<Cards>) -> El {
-    let p = Paint::new(cx.system_dark(), cx.env().scale);
+    let p = glass::paint(cx.system_dark(), cx.env().scale);
     let (sw, sh) = s.screen;
     let reduced = cx.is_reduced_motion();
     s.reduced.set(reduced);
@@ -53,19 +54,31 @@ fn entry(p: Paint, card: &Entry, hovered: bool, reduced: bool) -> El {
         } else {
             Anim::INSTANT
         });
-    for shadow in &k.elevation.floating {
-        shell = shell.box_shadow(lifted(*shadow, lift));
+    let glass = glass::on();
+    if glass {
+        // The picture is the card's body; glass gives it the family's
+        // shadow and rim.
+        for shadow in glass::shadows(glass::Lift::Card) {
+            shell = shell.box_shadow(lifted(shadow, lift));
+        }
+    } else {
+        for shadow in &k.elevation.floating {
+            shell = shell.box_shadow(lifted(*shadow, lift));
+        }
     }
+    let edge = el()
+        .absolute(0.0, 0.0)
+        .size(w, h)
+        .radius(mix(0.0, RADIUS, lift));
+    let edge = if glass {
+        glass::rim(edge)
+    } else {
+        edge.border(p.hair, k.c.border_weak)
+    };
     let image = card.sharp.as_ref().unwrap_or(&card.shot.image);
     let shell = shell
         .pixels_fit(image.pixels(), rune::SurfaceFit::Fit)
-        .child(
-            el().absolute(0.0, 0.0)
-                .size(w, h)
-                .radius(mix(0.0, RADIUS, lift))
-                .border(p.hair, k.c.border_weak)
-                .opacity(lift),
-        )
+        .child(edge.opacity(lift))
         // Its flight places it each frame; Reduce Motion fades it.
         .motion(Spring::NONE)
         .transition(travel(rect, reduced));
@@ -100,13 +113,17 @@ fn entry(p: Paint, card: &Entry, hovered: bool, reduced: bool) -> El {
             .absolute(CLOSE_INSET, h - CLOSE_INSET - PILL_H)
             .opacity(arrived)
     });
+    let recording = card.shot.recording.is_some();
     let shell = shell
         .cursor(Cursor::Pointer)
         .on_press_tx(move |s: &mut Cards, tx| s.open(id, tx))
-        .on_secondary_press(move |_: &mut Cards, press, tx| menu(id, press, tx))
+        .on_secondary_press(move |_: &mut Cards, press, tx| menu(id, recording, press, tx))
         .drag_out(move |s: &Cards| {
-            s.get(id)
-                .map(|card| rune::DragItem::new().file(card.shot.path.clone()))
+            s.get(id).map(|card| {
+                rune::DragItem::new()
+                    .file(card.shot.path.clone())
+                    .within_app()
+            })
         })
         .hit()
         .on_hover_change(move |s: &mut Cards, on, tx| {
@@ -116,6 +133,9 @@ fn entry(p: Paint, card: &Entry, hovered: bool, reduced: bool) -> El {
                 s.hover(None);
             }
             tx.animated();
+            // Labs › Auto-close screenshot cards counts down from when the
+            // pointer leaves.
+            tx.wake_after(std::time::Duration::ZERO);
         })
         .child(close);
     match pill {
@@ -141,9 +161,12 @@ fn travel([_, _, w, _]: [f32; 4], reduced: bool) -> Transition {
 }
 
 /// The card's right-click menu.
-fn menu(id: u64, press: rune::PointerPress, tx: &mut Tx) {
-    let menu = PopupMenu::new()
-        .item(PopupItem::new("edit", tr("Open in Editor")))
+fn menu(id: u64, recording: bool, press: rune::PointerPress, tx: &mut Tx) {
+    let mut menu = PopupMenu::new().item(PopupItem::new("edit", tr("Open in Editor")));
+    if !recording {
+        menu = menu.item(PopupItem::new("preview", super::files::preview_label()));
+    }
+    let menu = menu
         .item(PopupItem::new("copy", tr("Copy")))
         .item(PopupItem::new("reveal", tr("Show in Finder")))
         .separator()
@@ -152,6 +175,7 @@ fn menu(id: u64, press: rune::PointerPress, tx: &mut Tx) {
     tx.popup_menu(menu, press, move |s: &mut Cards, picked, tx| {
         let key = match picked {
             Some("edit") => CardKey::Edit,
+            Some("preview") => CardKey::Preview,
             Some("copy") => CardKey::Copy,
             Some("reveal") => CardKey::Reveal,
             Some("trash") => CardKey::Trash,
@@ -171,10 +195,14 @@ fn label(p: Paint, text: String) -> El {
         .px(8.0)
         .gap(6.0)
         .center_y()
-        .radius(CLOSE_RADIUS)
-        .fill(k.c.bg_base);
-    for shadow in &k.elevation.floating {
-        pill = pill.box_shadow(*shadow);
+        .radius(CLOSE_RADIUS);
+    if glass::on() {
+        pill = glass::shell(pill, glass::Lift::Pill);
+    } else {
+        pill = pill.fill(k.c.bg_base);
+        for shadow in &k.elevation.floating {
+            pill = pill.box_shadow(*shadow);
+        }
     }
     pill.child(
         rune::text(text)

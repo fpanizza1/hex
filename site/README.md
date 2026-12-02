@@ -78,6 +78,76 @@ VITE_SHOUT_CAPTURE=1 bunx vite --port 5531
 HEX_SITE_URL=http://127.0.0.1:5531 bun run generate:poster
 ```
 
+## Changelog
+
+`/hex/changelog` is the stable changelog: every `docs/releases/<X.Y.Z>.md`,
+newest first, each under its version's anchor (`#3.5.0`) with a link to its
+GitHub release (`v<version>` from 3.0.0, `app-v<version>` from 2.1.16 through
+2.3.1, none before). `scripts/changelog.ts` reads the folder at build and
+`src/changelog.ts` renders it in the Labs pages' look, so a release appears
+when the site next deploys and nothing is written by hand. Files that aren't
+`<X.Y.Z>.md` (`linux-wayland-beta.md`) are not releases and are left out. The
+notes' Markdown is a title, `###` sections, paragraphs, bullets, `>` callouts,
+and inline code, bold, links, and `#123` issue references; anything else
+reads as a paragraph. `/hex/dev`, the dev builds' notes, links it and is
+linked from it, and the landing page's footer links it.
+
+## Meetings
+
+`/hex/meetings/` is the Meetings showcase, a standalone page (plain HTML, ES
+modules, CSS, and a voice bank) built outside the site and kept in
+`public/meetings/` exactly as it loads. The landing page links it from the
+header and the footer. Swap in a new cut with
+`bun run import:meetings <bundle folder>`: it follows the page's references from
+`index.html` (`scripts/meetings/bundle.ts`) and copies only what the page loads,
+leaving build scripts, shader sources, reports, and raw audio behind, and drops
+session ids and the bundle's own social tags. The build (`scripts/meetings/build.ts`)
+writes the canonical address and social tags for its origin and refuses a
+missing reference or a file over Workers' 25 MiB asset limit. The Worker
+redirects `/hex/meetings` to `/hex/meetings/` so the page's relative paths
+resolve. Its card, `public/meetings/og-meetings.png`, shows the Hex mark,
+"Hex Meetings", and the meeting pill and nothing of the show; regenerate it with
+`bun run generate:og-meetings` (`CHROMIUM_PATH` names another Chromium when
+Playwright's isn't downloaded).
+
+## Search and agents
+
+The landing page keeps its TV hero and puts the crawlable copy below it, on
+the install stack's width, hairlines, and text spine. `src/Below.tsx` is one
+spec sheet (four facts over a 2×2 of features, each an `h2`, one sentence, and
+a line of mono tags), the questions as closed native `<details>` (no script,
+every answer in the HTML), and the footer's links. `index.html` carries the
+matching `FAQPage`, `SoftwareApplication`, `Organization`, `WebSite`, and
+`VideoObject` graph. `seo.test.ts` checks the headings, that no paragraph
+there passes 22 words (260 in all), and that every visible question and answer
+is its structured copy word for word.
+
+`/hex/mcp` (`src/mcp.ts`, `scripts/mcp.ts`) is the MCP page: where `hex` is on
+macOS, Windows, and Linux, one tab per client (OpenCode, Claude Code, Claude
+Desktop, Cursor; radio buttons and CSS, with every card in one grid cell so a
+tab never moves the page), and the five tools `src/meeting/mcp.rs` serves. Its
+one script only reveals the copy buttons and makes them work.
+`/hex/vs-wispr-flow`, `/hex/vs-superwhisper`, and `/hex/vs-granola`
+(`src/compare.ts`) compare Hex with each app's own public pages, sourced and
+dated on the page (`CHECKED`), with a "may fit better" list, and an optional
+`art` image drawn above the title. The platform pages `/hex/mac`
+(`src/mac.ts`), `/hex/windows` (`src/windows.ts`), and `/hex/linux`
+(`src/linux.ts`) have this build's installs and each platform's shortcut,
+models, and Meetings path. `scripts/pages.ts` writes all six, their cards,
+and their sitemap entries. The Meetings build
+adds `src/meetings-page.ts`'s crawlable section, title, and FAQPage under the
+showcase. `intent.test.ts` checks every visible question against its
+structured copy. Update a comparison's facts and its date together.
+`public/llms.txt` is the agent index, `public/llms-full.txt` the single-file
+reference, and `public/skill.md` the skill an agent loads.
+`public/sitemap.xml` lists the static routes and each build script adds its
+own pages.
+
+Canonicals, social tags, and sitemap URLs always name `anoma.ly` even in a dev
+build (`canonicalOriginForMode`). `worker.ts` puts `X-Robots-Tag: noindex,
+nofollow` on every response from another host, so `dev.anoma.ly` is never the
+indexed copy, and it sets the charset on `.md` and `.txt` routes.
+
 ## Performance
 
 `perf/hex.bench.ts` is a [strobe](https://github.com/anomalyco/strobe) bench: load to

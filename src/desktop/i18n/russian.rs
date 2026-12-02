@@ -13,9 +13,15 @@ pub(super) fn table() -> &'static HashMap<&'static str, &'static str> {
     TABLE.get_or_init(|| merged(TRANSLATIONS, Language::Russian))
 }
 
+#[cfg(test)]
+pub(super) fn entries() -> impl Iterator<Item = (&'static str, &'static str)> {
+    super::screenshots::entries(TRANSLATIONS, Language::Russian)
+}
+
 #[rustfmt::skip]
 const TRANSLATIONS: &[(&str, &str)] = &[
     ("macOS isn't letting Hex paste. Add Hex in System Settings > Privacy & Security > System & App Protection Override, then restart Hex.", "macOS не разрешает Hex вставлять текст. Добавьте Hex в «Системные настройки» > «Конфиденциальность и безопасность» > «Переопределение защиты системы и приложений», затем перезапустите Hex."),
+    ("Windows blocked Hex's paste. Your words are on the clipboard: press Ctrl+V. Security software or an app running as administrator can cause this.", "Windows заблокировала вставку из Hex. Ваши слова в буфере обмена: нажмите Ctrl+V. Причиной может быть защитное ПО или приложение, запущенное от имени администратора."),
     ("Sent to", "Отправлено в"),
     ("Nothing here yet", "Здесь пока ничего нет"),
     ("Dictations, annotations, and captures show here.", "Здесь появляются диктовки, аннотации и снимки."),
@@ -187,6 +193,13 @@ const TRANSLATIONS: &[(&str, &str)] = &[
     ("Neutral voice", "Нейтральный голос"),
     ("Rewrites on this Mac instead of any other rewrite.", "Переписывает на этом Mac вместо любого другого переписывания."),
     ("Rewrite dictations in chosen modes into plain, neutral wording on this Mac, so your writing style doesn't show", "Переписывает диктовки в выбранных режимах в простую, нейтральную формулировку на этом Mac, чтобы ваш стиль письма не был заметен"),
+    ("Paste short dictations fast", "Быстро вставлять короткие диктовки"),
+    ("Short dictations paste without the OpenCode rewrite, under a word count you set per mode", "Короткие диктовки вставляются без переписывания OpenCode, если слов меньше, чем задано для режима"),
+    ("Skip for short dictations", "Пропускать для коротких диктовок"),
+    ("Words. Shorter dictations paste right away, without the rewrite.", "Слова. Более короткие диктовки вставляются сразу, без переписывания."),
+    ("Rewrite as a prompt", "Переписывать как промпт"),
+    ("Turns what you say into a short prompt on this Mac, instead of any other rewrite.", "Превращает сказанное в короткий промпт на этом Mac вместо любого другого переписывания."),
+    ("Turn dictations in chosen modes into a short prompt for coding agents on this Mac: the goal first, then constraints, done when, and open questions as lists", "Превращает диктовки в выбранных режимах в короткий промпт для агентов программирования на этом Mac: сначала цель, затем ограничения, критерии готовности и открытые вопросы списками"),
     ("Sort and filter models", "Сортировка и фильтрация моделей"),
     ("By recommendation", "По рекомендации"),
     ("By size", "По размеру"),
@@ -205,30 +218,18 @@ const TRANSLATIONS: &[(&str, &str)] = &[
     ("Its file changed since it was imported. Check it again, import it again, or remove it.", "Её файл изменился после импорта. Проверьте его снова, импортируйте заново или удалите."),
     ("The imported model", "Импортированная модель"),
     ("{model} is missing, so Hex uses {fallback} until you import it again or choose another model", "{model} не найдена, поэтому Hex использует {fallback}, пока вы не импортируете её снова или не выберете другую модель"),
-    ("{model} changed since it was imported, so Hex uses {fallback} until you import it again or choose another model", "{model} изменилась после импорта, поэтому Hex использует {fallback}, пока вы не импортируете её снова или не выберете другую модель"),
     ("Remove {}?", "Удалить {}?"),
     ("Import again…", "Импортировать снова…"),
     ("Choose a speech model", "Выберите модель речи"),
     ("Hex found speech models already on this computer.", "Hex нашёл модели речи, которые уже есть на этом компьютере."),
-    ("Hex's recommended model", "Модель, рекомендованная Hex"),
-    ("Tested by Hex for quality and reliability", "Проверена Hex на качество и надёжность"),
-    ("Already downloaded, no download needed", "Уже загружена, скачивать не нужно"),
-    ("Use a model already on this computer", "Использовать модель, которая уже есть на этом компьютере"),
     ("Not tested by Hex", "Не проверена Hex"),
     ("Compatible doesn't mean accurate: a model that loads can still transcribe poorly.", "Совместимая — не значит точная: модель, которая загружается, всё равно может плохо распознавать."),
-    ("{revision} · {compression} · {source}", "{revision} · {compression} · {source}"),
     ("Found on this computer", "Найдена на этом компьютере"),
     ("Model could not be used.", "Не удалось использовать модель."),
     ("It may be too big for this computer's GPU memory.", "Возможно, она слишком велика для памяти GPU этого компьютера."),
     ("Forget", "Забыть"),
     ("Forget it?", "Забыть её?"),
     ("Checking the model stopped.", "Проверка модели остановлена."),
-    ("Use the copy already on this computer", "Использовать копию, которая уже есть на этом компьютере"),
-    ("Download instead", "Лучше загрузить"),
-    ("Download recommended model", "Загрузить рекомендуемую модель"),
-    ("Already on this computer: {source}", "Уже есть на этом компьютере: {source}"),
-    ("Known model", "Известная модель"),
-    ("Not verified by Hex · Not benchmarked", "Не проверена Hex · Без тестов"),
     ("Imported", "Импортирована"),
     ("Not benchmarked", "Без тестов"),
     ("{} languages", "Языков: {}"),
@@ -373,9 +374,6 @@ const TRANSLATIONS: &[(&str, &str)] = &[
     ("Shortcuts", "Сочетания клавиш"),
     ("Your desktop granted {}", "Окружение рабочего стола назначило {}"),
     ("Your desktop did not grant this shortcut", "Окружение рабочего стола не назначило это сочетание"),
-    ("Last dictation discarded: {}", "Последняя диктовка отброшена: {}"),
-    ("too quiet, check your mic level", "слишком тихо, проверьте уровень микрофона"),
-    ("no speech heard, check your mic level", "речь не услышана, проверьте уровень микрофона"),
     ("GNOME keyboard shortcuts", "Сочетания клавиш GNOME"),
     ("Add GNOME keyboard shortcuts", "Добавить сочетания клавиш GNOME"),
     ("Adds dictation, paste last and Annotate to GNOME Settings › Keyboard › Custom Shortcuts with your shortcuts. GNOME runs them on the key press, so dictation toggles.", "Добавляет диктовку, вставку последней диктовки и Annotate в Настройки GNOME › Клавиатура › Особые комбинации клавиш с вашими сочетаниями. GNOME запускает их при нажатии клавиши, поэтому диктовка переключается."),
@@ -437,15 +435,17 @@ const TRANSLATIONS: &[(&str, &str)] = &[
     ("Add correction", "Добавить исправление"),
     ("Vocabulary", "Словарь"),
     ("Names and terms", "Имена и термины"),
-    ("Transcription and rewriting spell them right, and search finds them when misheard", "Распознавание и переписывание пишут их правильно, а поиск находит их, даже если они расслышаны неверно"),
-    ("Terms with spaces match only when said in full", "Термины с пробелами совпадают, только если произнесены полностью"),
+    ("Names and words Hex should spell right. Phrases match only when said in full.", "Имена и слова, которые Hex должен писать правильно. Фразы совпадают, только если произнесены полностью."),
+    ("Spell as", "Писать как"),
+    ("Misheard as", "Слышится как"),
+    ("optional", "необязательно"),
+    ("e.g. cappuccino", "например, капучино"),
+    ("e.g. capuchin, cap a chino", "например, капуцин, капу чина"),
     ("Light", "Слабое"),
     ("Strong", "Сильное"),
     ("Add term", "Добавить термин"),
     ("1 term", "1 термин"),
     ("{} terms", "Терминов: {}"),
-    ("Term (e.g. cappuccino)", "Термин (например, капучино)"),
-    ("Sounds like (e.g. capuchin, cap a chino)", "Звучит как (например, капуцин, капу чина)"),
     ("Up to 16 spellings per term are saved, and 64 characters per term or spelling.", "Сохраняется до 16 вариантов написания на термин и до 64 символов на термин или вариант."),
     ("Import…", "Импортировать…"),
     ("Export…", "Экспортировать…"),
@@ -498,7 +498,7 @@ const TRANSLATIONS: &[(&str, &str)] = &[
     ("Lowercase", "Строчные"),
     ("Lowercases everything", "Делает все буквы строчными"),
     ("No final period", "Без точки в конце"),
-    ("Drops the last . ! or ?", "Убирает последний знак . ! или ?"),
+    ("Drops the final period, keeps ? and !", "Убирает точку в конце, оставляет ? и !"),
     ("SpongeBob case", "Стиль Губки Боба"),
     ("aLtErNaTeS every letter", "ЧеРеДуЕт регистр каждой буквы"),
     ("Copied. Paste it into your agent and say what you want", "Скопировано. Вставьте это в своего агента и скажите, что вам нужно"),
@@ -688,8 +688,8 @@ const TRANSLATIONS: &[(&str, &str)] = &[
     ("Export", "Экспорт"),
     ("Follows Keep meetings unless you choose a shorter window", "Следует параметру «Хранить встречи», если не выбран меньший срок"),
     ("Moves audio to the Trash and keeps transcripts and notes", "Перемещает аудио в Корзину, сохраняя расшифровки и заметки"),
-    ("Moves audio, transcripts, and notes to the Trash", "Перемещает аудио, расшифровки и заметки в Корзину"),
-    ("Moves new meetings' audio, transcripts, and notes to the Trash", "Перемещает аудио, расшифровки и заметки новых встреч в Корзину"),
+    ("Moves meetings in Hex to the Trash; exported Markdown stays", "Перемещает встречи в Hex в Корзину; экспортированный Markdown сохраняется"),
+    ("Moves new meetings in Hex to the Trash; exported Markdown stays", "Перемещает новые встречи в Hex в Корзину; экспортированный Markdown сохраняется"),
     ("Deleted after {}", "Удаляются через {}"),
     ("Remind me", "Напомнить"),
     ("At start", "В начале"),
@@ -819,7 +819,6 @@ const TRANSLATIONS: &[(&str, &str)] = &[
     ("Open applications", "Открытие приложений"),
     ("Open websites", "Открытие сайтов"),
     ("Voice control", "Голосовое управление"),
-    ("Meetings (beta)", "Встречи (бета)"),
     ("Offer to record calls and save local transcripts", "Предлагать запись звонков и сохранять расшифровки локально"),
     ("Screen & System Audio Recording", "Запись экрана и системного звука"),
     ("Captures the other participants' audio", "Записывает звук других участников"),
@@ -1423,9 +1422,7 @@ const TRANSLATIONS: &[(&str, &str)] = &[
     ("Rewrite by voice", "Переписывать голосом"),
     ("Copy a capture as one file", "Копировать запись одним файлом"),
     ("Tab completion for hex", "Дополнение hex по Tab"),
-    ("Record calls and keep a written copy", "Записывайте звонки и сохраняйте текстовую запись"),
     ("A Hex Microphone other apps can pick, with live voice filters", "Hex Microphone, который могут выбрать другие приложения, с живыми фильтрами голоса"),
-    ("Browse scenes and stories in a window", "Просматривайте сцены и истории в окне"),
     ("Split a meeting's text into chapters while it records", "Разбивайте текст встречи на главы во время записи"),
     ("Help Parakeet-based speech models hear your Vocabulary words. Rewriting and search use them anyway", "Помогите моделям речи на базе Parakeet слышать слова из вашего словаря. Переписывание и поиск всё равно их используют"),
     ("Tell left and right Option, Command, Shift, and Control apart, so Right Command + Right Option doesn't trigger from the left keys", "Различайте левые и правые Option, Command, Shift и Control, чтобы правый Command + правый Option не срабатывал от левых клавиш"),
@@ -1493,38 +1490,7 @@ const TRANSLATIONS: &[(&str, &str)] = &[
     ("Also stop an offered or by-hand call recording 30 s after its call app leaves the microphone, even with Stop when the call ends off", "Также останавливает запись, начатую по предложению или вручную, через 30 с после того, как её приложение звонка отпускает микрофон, даже если «Останавливать по окончании звонка» выключено"),
     ("Indicator on any display", "Индикатор на любом экране"),
     ("Drag the meeting recording indicator to another display and it stays there", "Перетащите индикатор записи встречи на другой экран, и он останется там"),
+    ("Suggested", "Предложенные"),
+    ("Recent", "Недавние"),
+    ("Search sessions…", "Искать сессии…"),
 ];
-
-#[cfg(test)]
-mod tests {
-    use super::TRANSLATIONS;
-
-    #[test]
-    fn every_interface_string_has_a_russian_translation() {
-        let russian = super::table();
-        let missing: Vec<&str> = super::super::all_translations()
-            .map(|(english, _)| *english)
-            .filter(|english| russian.get(english).is_none_or(|text| text.is_empty()))
-            .collect();
-        assert!(missing.is_empty(), "no Russian for {missing:?}");
-    }
-
-    #[test]
-    fn russian_keys_are_unique_and_keep_their_placeholders() {
-        let mut seen = std::collections::HashSet::new();
-        for (english, russian) in TRANSLATIONS {
-            assert!(seen.insert(english), "duplicate key {english:?}");
-            let names = english
-                .split('{')
-                .skip(1)
-                .filter_map(|part| part.split_once('}'))
-                .map(|(name, _)| name);
-            for name in names {
-                assert!(
-                    russian.contains(&format!("{{{name}}}")),
-                    "translation of {english:?} lost {{{name}}}: {russian:?}"
-                );
-            }
-        }
-    }
-}

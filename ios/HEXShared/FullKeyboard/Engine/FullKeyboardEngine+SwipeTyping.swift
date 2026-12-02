@@ -123,6 +123,14 @@ extension FullKeyboardEngine {
         return AutocorrectEngine.previousWord(SwipeTyping.needsSpace(before: before) ? before + " " : before, token: "")
     }
 
+    /// Whether a swipe going in now begins a sentence, independent of Shift or the field's
+    /// auto-capitalisation mode.
+    var swipeStartsSentence: Bool {
+        let before = textBefore ?? ""
+        let prefix = SwipeTyping.needsSpace(before: before) ? before + " " : before
+        return AutoCapitalization.shouldCapitalize(mode: .sentences, before: prefix, hasText: true)
+    }
+
     /// The strip while swiping (the word so far) and right after (the other readings, the
     /// likeliest in the centre slot); nil otherwise.
     var swipeSuggestions: [KeyboardSuggestion]? {
@@ -157,7 +165,8 @@ extension FullKeyboardEngine {
     }
 
     /// A reading as it's typed: all capitals with caps lock, a capital first letter with
-    /// `capital`, else a name the dictionary only knows capitalised ("monday" -> "Monday").
+    /// `capital`, else the model's own spelling ("chatgpt" -> "ChatGPT") or a name the
+    /// dictionary only knows capitalised ("monday" -> "Monday").
     /// One of your own words with a capital that is also a common word (a Contacts name such
     /// as "Bell" or "Will") is written as the sentence needs it, as Apple's keyboard swipes
     /// "the bell rang" beside a contact Kate Bell (`AutocorrectEngine.withoutStrayCapital`).
@@ -170,6 +179,7 @@ extension FullKeyboardEngine {
         if !autoCapitalizes {
             return autocorrect.isOwnSpelling(word) ? word : word.lowercased()
         }
+        if let spelled = autocorrect.modelSpelling(of: word) { return spelled }
         if swipeReadsAsName(word) { return first.uppercased() + word.dropFirst() }
         return autocorrect.withoutStrayCapital(word, typed: "")
     }

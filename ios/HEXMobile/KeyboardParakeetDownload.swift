@@ -145,6 +145,27 @@ final class KeyboardParakeetDownload {
             .replacingOccurrences(of: " ", with: "\u{00A0}")
     }
 
+    /// "464 MB", for Remove: whole megabytes as `format` counts them.
+    static func wholeMegabytes(_ bytes: Int64) -> String {
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .file
+        formatter.allowedUnits = [.useMB]
+        formatter.isAdaptive = false
+        return formatter.string(fromByteCount: bytes).replacingOccurrences(of: " ", with: "\u{00A0}")
+    }
+
+    /// What a model's folder holds on disk, its files' sizes added up.
+    nonisolated static func bytesOnDisk(_ directory: URL) -> Int64 {
+        let keys: [URLResourceKey] = [.fileSizeKey, .isRegularFileKey]
+        guard let files = FileManager.default.enumerator(at: directory, includingPropertiesForKeys: keys) else { return 0 }
+        var total: Int64 = 0
+        for case let file as URL in files {
+            guard let values = try? file.resourceValues(forKeys: Set(keys)), values.isRegularFile == true else { continue }
+            total += Int64(values.fileSize ?? 0)
+        }
+        return total
+    }
+
     var isDownloaded: Bool { SpeechModelStore.isComplete(ParakeetTranscriber.cacheDirectory) }
 
     /// What holds the download back now, nil once it may start by itself.
@@ -183,6 +204,14 @@ final class KeyboardParakeetDownload {
         }
     }
 
+    /// Turned on by hand: at once, on any connection and whatever space is free, but never
+    /// where the keyboard measured that it can't use it (`keyboardTooSmall`), so not again
+    /// after Remove there either; before the keyboard has measured anything, still at once.
+    /// Otherwise only with nothing holding it.
+    nonisolated static func downloads(turnedOnByHand: Bool, hold: Hold?) -> Bool {
+        turnedOnByHand ? hold != .keyboardTooSmall : hold == nil
+    }
+
     /// Whether a connection lets the download start by itself: up, not expensive (a personal
     /// hotspot, or cellular as iOS usually prices it), not Low Data Mode, and not over cellular
     /// at all, because iOS reports 5G as not expensive under "Allow More Data on 5G".
@@ -201,10 +230,8 @@ final class KeyboardParakeetDownload {
         guard settings.isEnabled, KeyboardParakeetSettings.fits(), !isDownloaded, task == nil else {
             return
         }
-        if !settings.isTurnedOnByHand {
-            watch()
-            guard hold == nil else { return }
-        }
+        if !settings.isTurnedOnByHand { watch() }
+        guard Self.downloads(turnedOnByHand: settings.isTurnedOnByHand, hold: hold) else { return }
         state = .downloading(0)
         task = Task { [weak self] in
             do {
@@ -315,7 +342,20 @@ extension DictationController {
             startKeyboardParakeetDownloadIfWanted()
             return
         }
-        let keeps = transcriber is ParakeetTranscriber && (isModelReady || phase == .preparingModel)
+        deleteKeyboardParakeet()
+    }
+
+    /// Whether Hex itself dictates with Parakeet V2, which turning the switch off and Remove
+    /// leave in place.
+    var dictatesWithKeyboardParakeet: Bool {
+        transcriber is ParakeetTranscriber && (isModelReady || phase == .preparingModel)
+    }
+
+    /// What turning the switch off deletes: the download stops and V2's folder goes, unless
+    /// Hex itself dictates with it. Remove, where the keyboard can't use it, does the same with
+    /// the switch left on; `startIfWanted` then never downloads it again there.
+    func deleteKeyboardParakeet() {
+        let keeps = dictatesWithKeyboardParakeet
         Task {
             await KeyboardParakeetDownload.shared.stop()
             if !keeps {
@@ -348,7 +388,7 @@ struct KeyboardParakeetStatus: View {
             if let line = line(now: context.date) {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(line)
-                        .font(.system(size: 13))
+                        .font(.subheadline)
                         .foregroundStyle(HexTheme.textBase)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("keyboard-parakeet-status")
@@ -358,14 +398,44 @@ struct KeyboardParakeetStatus: View {
                     }
                     if case .failed = download.state {
                         Button("Try again") { download.retry() }
-                            .font(.system(size: 13, weight: .medium))
+                            .font(.subheadline.weight(.medium))
                             .foregroundStyle(HexTheme.textBase)
                             .accessibilityIdentifier("keyboard-parakeet-try-again")
+                    }
+                    // Only beside a load that failed, which the keyboard doesn't try again in that
+                    // process by itself.
+                    if line == Self.unavailableLine(.loadFailed) {
+                        Button("Try again") { Self.retryInKeyboard() }
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(HexTheme.textBase)
+                            .buttonStyle(MultilingualStatusButtonStyle())
+                            .accessibilityIdentifier("keyboard-parakeet-retry-load")
+                    }
+                    // Downloaded where the keyboard measured it can't use it (a switch turned on by
+                    // hand downloaded it anyway): never removed by itself. Not Multilingual's,
+                    // which Hex dictates with too, nor V2 while Hex dictates with it.
+                    if !multilingual, download.state == .idle, download.isDownloaded,
+                       download.hold == .keyboardTooSmall,
+                       !DictationController.shared.dictatesWithKeyboardParakeet {
+                        let bytes = KeyboardParakeetDownload.bytesOnDisk(ParakeetTranscriber.cacheDirectory)
+                        Button {
+                            DictationController.shared.deleteKeyboardParakeet()
+                        } label: {
+                            if bytes > 0 {
+                                Text("Remove (\(KeyboardParakeetDownload.wholeMegabytes(bytes)))")
+                            } else {
+                                Text("Remove")
+                            }
+                        }
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(HexTheme.textBase)
+                        .buttonStyle(MultilingualStatusButtonStyle())
+                        .accessibilityIdentifier("keyboard-parakeet-remove")
                     }
                     if offersMobileData, !multilingual, download.state == .idle, !download.isDownloaded,
                        download.hold == .notOnWiFi {
                         Button("Use mobile data") { download.useMobileData() }
-                            .font(.system(size: 13, weight: .medium))
+                            .font(.subheadline.weight(.medium))
                             .foregroundStyle(HexTheme.textBase)
                             .buttonStyle(MultilingualStatusButtonStyle())
                             .accessibilityIdentifier("keyboard-parakeet-use-mobile-data")
@@ -386,6 +456,9 @@ struct KeyboardParakeetStatus: View {
                 isDownloaded: download.isDownloaded,
                 hold: download.hold,
                 keyboardState: settings.keyboardState,
+                reason: settings.unavailableReason,
+                keyboardLimit: settings.keyboardLimit,
+                free: settings.shortOfMemoryFree,
                 now: now
             )
         }
@@ -394,8 +467,19 @@ struct KeyboardParakeetStatus: View {
             takesLanguage: MultilingualParakeetSettings().language() != nil,
             fitsKeyboard: settings.keyboardLimit.map { $0 >= KeyboardParakeetBudget.requiredLimit } ?? true,
             keyboardState: settings.keyboardStateIsMultilingual ? settings.keyboardState : nil,
+            reason: settings.keyboardStateIsMultilingual ? settings.unavailableReason : nil,
+            keyboardLimit: settings.keyboardLimit,
+            free: settings.keyboardStateIsMultilingual ? settings.shortOfMemoryFree : nil,
             now: now
         )
+    }
+
+    /// Try again beside "The keyboard couldn't load it": the keyboard drops its compiled copies
+    /// and loads it again the next time it opens, even in the process that set it aside;
+    /// meanwhile the row says it gets it ready then.
+    static func retryInKeyboard(_ settings: KeyboardParakeetSettings = KeyboardParakeetSettings()) {
+        settings.purgesCompiled = true
+        settings.setKeyboardState(nil)
     }
 
     /// Under Model: Multilingual. Its download says where it stands itself
@@ -405,14 +489,17 @@ struct KeyboardParakeetStatus: View {
         takesLanguage: Bool,
         fitsKeyboard: Bool,
         keyboardState: (state: KeyboardParakeetSettings.KeyboardState, at: Date)?,
+        reason: KeyboardParakeetSettings.UnavailableReason? = nil,
+        keyboardLimit: Int? = nil,
+        free: Int? = nil,
         now: Date
     ) -> String? {
         guard isDownloaded else { return nil }
         guard takesLanguage else {
             return String(localized: "Not for this dictation language, so the keyboard uses Apple's speech recognition.")
         }
-        guard fitsKeyboard else { return line(for: .keyboardTooSmall) }
-        return keyboardLine(keyboardState, now: now)
+        guard fitsKeyboard else { return tooSmallLine(keyboardLimit: keyboardLimit) }
+        return keyboardLine(keyboardState, reason: reason, free: free, now: now)
     }
 
     /// What the row says. The keyboard's word is about English: dictating in another language
@@ -423,6 +510,9 @@ struct KeyboardParakeetStatus: View {
         isDownloaded: Bool,
         hold: KeyboardParakeetDownload.Hold?,
         keyboardState: (state: KeyboardParakeetSettings.KeyboardState, at: Date)?,
+        reason: KeyboardParakeetSettings.UnavailableReason? = nil,
+        keyboardLimit: Int? = nil,
+        free: Int? = nil,
         now: Date
     ) -> String? {
         switch state {
@@ -433,24 +523,73 @@ struct KeyboardParakeetStatus: View {
         case .idle:
             break
         }
+        // A limit under 131 MB never loads, downloaded or not (a download turned on by hand
+        // skips the hold): it says so, not what the keyboard last said.
+        if hold == .keyboardTooSmall { return tooSmallLine(keyboardLimit: keyboardLimit) }
         guard isDownloaded, hold != .notEnglish else { return line(for: hold) }
-        return keyboardLine(keyboardState, now: now)
+        return keyboardLine(keyboardState, reason: reason, free: free, now: now)
     }
 
-    /// What the keyboard did with a downloaded model, while its word is fresh.
+    /// What the keyboard did with a downloaded model, while its word is fresh. "Getting ready"
+    /// lasts 3 minutes; the rest stand until the keyboard says something else, so each says
+    /// what happens next rather than that it's so now.
     private static func keyboardLine(
         _ keyboardState: (state: KeyboardParakeetSettings.KeyboardState, at: Date)?,
+        reason: KeyboardParakeetSettings.UnavailableReason?,
+        free: Int?,
         now: Date
     ) -> String {
         switch keyboardState {
         case (.preparing, let at)? where now.timeIntervalSince(at) < 180:
-            return String(localized: "Getting ready in the keyboard")
+            return String(localized: "Getting ready in the keyboard. After a download or an update, this takes a little longer.")
         case (.ready, _)?:
             return String(localized: "Ready in the keyboard")
-        case (.unavailable, _)?:
-            return String(localized: "The keyboard can't use it right now, so it uses Apple's speech recognition.")
+        case (.unavailable, _)? where reason == .shortOfMemory:
+            return shortOfMemoryLine(free: free)
+        case (.unavailable, _)? where reason != nil:
+            return unavailableLine(reason)
         default:
+            // Nothing from the keyboard yet, or an older keyboard's `.unavailable` without a
+            // reason (forgotten at launch: `forgetUnavailableWithoutReason`).
             return String(localized: "Downloaded. The keyboard gets it ready the next time it opens.")
+        }
+    }
+
+    /// Whole megabytes, as the budget counts them (`KeyboardParakeetBudget.megabyte`), rounded
+    /// down so a limit under 131 MB never reads as 131.
+    static func megabytes(_ bytes: Int) -> Int {
+        bytes / KeyboardParakeetBudget.megabyte
+    }
+
+    /// A keyboard limit under 131 MB, with the limit the keyboard measured; without one,
+    /// the same words without numbers.
+    static func tooSmallLine(keyboardLimit: Int?) -> String {
+        guard let keyboardLimit, keyboardLimit < KeyboardParakeetBudget.requiredLimit, megabytes(keyboardLimit) > 0 else {
+            return String(localized: "This iPhone's keyboard doesn't have the memory for it, so it uses Apple's speech recognition.")
+        }
+        return String(localized: "This iPhone's keyboard has \(megabytes(keyboardLimit)) MB; the model needs \(megabytes(KeyboardParakeetBudget.requiredLimit)) MB, so it uses Apple's speech recognition.")
+    }
+
+    /// Short of memory at the keyboard's last open, with what was free then and what a load
+    /// needs; without a measurement (after a memory warning, an older keyboard), no numbers.
+    static func shortOfMemoryLine(free: Int?) -> String {
+        guard let free, free < KeyboardParakeetBudget.loadHeadroom, megabytes(free) > 0 else {
+            return unavailableLine(.shortOfMemory)
+        }
+        return String(localized: "The keyboard had \(megabytes(free)) MB free when it last opened; loading the model needs \(megabytes(KeyboardParakeetBudget.loadHeadroom)) MB, so it used Apple's speech recognition. It tries again the next time it opens.")
+    }
+
+    /// Why the keyboard couldn't use it (`KeyboardParakeetSettings.UnavailableReason`).
+    static func unavailableLine(_ reason: KeyboardParakeetSettings.UnavailableReason?) -> String {
+        switch reason {
+        case .shortOfMemory?:
+            String(localized: "Not enough free memory when the keyboard last opened, so it used Apple's speech recognition. It tries again the next time it opens.")
+        case .noNeuralEngine?:
+            String(localized: "This iPhone can't run it in the keyboard, so the keyboard uses Apple's speech recognition.")
+        case .notOnNeuralEngine?, .loadFailed?:
+            String(localized: "The keyboard couldn't load it, so it uses Apple's speech recognition.")
+        case nil:
+            String(localized: "Downloaded. The keyboard gets it ready the next time it opens.")
         }
     }
 
@@ -461,7 +600,7 @@ struct KeyboardParakeetStatus: View {
         case .keyboardNotMeasured:
             String(localized: "Downloads after you first use the Hex keyboard.")
         case .keyboardTooSmall:
-            String(localized: "The keyboard can't use it right now, so it uses Apple's speech recognition.")
+            String(localized: "This iPhone's keyboard doesn't have the memory for it, so it uses Apple's speech recognition.")
         case .notOnWiFi:
             String(localized: "Downloads on Wi-Fi.")
         case .needsSpace:
@@ -493,8 +632,17 @@ struct SpeechModelHomeCard: View {
         defaults?.set(true, forKey: dismissedKey)
     }
 
-    static func shows(enabled: Bool, fits: Bool, hold: KeyboardParakeetDownload.Hold?, dismissed: Bool) -> Bool {
-        guard enabled, fits, !dismissed else { return false }
+    /// Not where the model can never run in this keyboard (a limit under 131 MB, or no Neural
+    /// Engine), where the card couldn't be dismissed either; still where trying again can help
+    /// (short of memory, a load that failed, with Try again).
+    static func shows(
+        enabled: Bool,
+        fits: Bool,
+        hold: KeyboardParakeetDownload.Hold?,
+        dismissed: Bool,
+        unavailable: KeyboardParakeetSettings.UnavailableReason? = nil
+    ) -> Bool {
+        guard enabled, fits, !dismissed, unavailable != .noNeuralEngine else { return false }
         switch hold {
         case .otherEngine?, .notEnglish?, .keyboardTooSmall?:
             return false
@@ -506,7 +654,13 @@ struct SpeechModelHomeCard: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 2)) { _ in
             let settings = KeyboardParakeetSettings()
-            if Self.shows(enabled: settings.isEnabled, fits: KeyboardParakeetSettings.fits(), hold: download.hold, dismissed: dismissed) {
+            if Self.shows(
+                enabled: settings.isEnabled,
+                fits: KeyboardParakeetSettings.fits(),
+                hold: download.hold,
+                dismissed: dismissed,
+                unavailable: settings.unavailableReason
+            ) {
                 card(ready: download.isDownloaded && settings.keyboardState?.state == .ready)
                     .transition(.opacity.combined(with: .scale(scale: 0.98)))
             }
@@ -518,22 +672,22 @@ struct SpeechModelHomeCard: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top, spacing: 10) {
                 Image(systemName: "waveform")
-                    .font(.system(size: 15))
+                    .font(.body)
                     .foregroundStyle(HexTheme.textMuted)
                     .padding(.top, 1)
                 VStack(alignment: .leading, spacing: 3) {
                     Text("New: Hex's own speech model")
-                        .font(.system(size: 14, weight: .medium))
+                        .font(.callout.weight(.medium))
                         .foregroundStyle(HexTheme.textBase)
                     Text("English dictation, right in the keyboard.")
-                        .font(.system(size: 12))
+                        .font(.footnote)
                         .foregroundStyle(HexTheme.textMuted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 4)
                 if !ready {
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.footnote.weight(.semibold))
                         .foregroundStyle(HexTheme.textMuted)
                         .frame(width: 28, height: 28)
                 }
@@ -543,7 +697,7 @@ struct SpeechModelHomeCard: View {
                         dismissed = true
                     } label: {
                         Image(systemName: "xmark")
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.caption.weight(.semibold))
                             .foregroundStyle(HexTheme.textMuted)
                             .frame(width: 28, height: 28)
                             .contentShape(Rectangle())

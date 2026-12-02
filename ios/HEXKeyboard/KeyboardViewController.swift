@@ -83,6 +83,9 @@ final class KeyboardViewController: UIInputViewController {
     }
     /// The dictation bar's key haptic; the full keyboard has its own generator.
     private lazy var barHaptics = UIImpactFeedbackGenerator(style: FullKeyboardView.keyTickStyle(hapticStrength))
+    private var barCoreHaptics: CoreHapticsKeyTickDriver?
+    /// Settings › Labs › Steadier key haptics as of the last bridge sync.
+    private var usesCoreHapticsKeyTicks = false
     /// Settings › Keyboard › Strength as of the last bridge sync.
     private var hapticStrength = KeyHapticStrength.light {
         didSet {
@@ -203,7 +206,8 @@ final class KeyboardViewController: UIInputViewController {
         let autoStart = DispatchWorkItem { [weak self] in
             self?.autoStartDictationIfPending()
             // Settings › Dictation › Speech model in keyboard: last, and it loads off the main thread.
-            if let self, self.isShown, self.hasFullAccess, !self.memoryWarned { KeyboardParakeet.shared.warmUp() }
+            // After a memory warning it loads nothing, and says so.
+            if let self, self.isShown, self.hasFullAccess { KeyboardParakeet.shared.warmUp(memoryWarned: self.memoryWarned) }
         }
         launchWork = [lexicon, optional, autoStart]
         DispatchQueue.main.asyncAfter(deadline: .now() + KeyboardLaunchWork.afterFirstFrame, execute: lexicon)
@@ -256,6 +260,9 @@ final class KeyboardViewController: UIInputViewController {
         launchWork = []
         viewModel.dismissDictationBlock()
         fullKeyboard?.engine.commitHangulComposition()
+        fullKeyboard?.tearDownKeyHaptics()
+        barCoreHaptics?.tearDown()
+        barCoreHaptics = nil
         closeBarEmojiPanel()
         // A dictation under way finishes without the keyboard, and the next one delivers it.
         liveTyping.keyboardWillHide()
@@ -275,6 +282,8 @@ final class KeyboardViewController: UIInputViewController {
         super.didReceiveMemoryWarning()
         memoryWarned = true
         fullKeyboard?.handleMemoryWarning()
+        barCoreHaptics?.tearDown()
+        barCoreHaptics = nil
         closeBarEmojiPanel()
         barEmojiLibrary = nil
         EmojiLibrary.evictCached()
@@ -523,6 +532,9 @@ final class KeyboardViewController: UIInputViewController {
             dictationEdits.observe(.init(before: before + sent.typed, after: "", hasText: true), fromKeys: true)
             dictationEdits.observe(.init(before: "", after: "", hasText: false), fromKeys: false)
         }
+        if !sent.typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            bridge.recordSuccessfulDictation()
+        }
         fullKeyboard?.hideUndo()
         localDictation.releaseSend(sent: true)
     }
@@ -607,6 +619,9 @@ final class KeyboardViewController: UIInputViewController {
         TypingJournal.sharedIfEnabled()?.save()
         AdaptiveTouch.current?.save()
         fullKeyboard?.engine.commitHangulComposition()
+        fullKeyboard?.tearDownKeyHaptics()
+        barCoreHaptics?.tearDown()
+        barCoreHaptics = nil
         isShown = false
         isRetired = true
         launchWork.forEach { $0.cancel() }
@@ -672,8 +687,14 @@ final class KeyboardViewController: UIInputViewController {
         viewModel.onKeyFeedback = { [weak self] in
             UIDevice.current.playInputClick()
             guard let self, self.allowsKeyHaptics else { return }
-            self.barHaptics.impactOccurred(intensity: FullKeyboardView.keyTickIntensity(self.hapticStrength))
-            self.barHaptics.prepare()
+            if self.usesCoreHapticsKeyTicks {
+                let driver = self.barCoreHaptics ?? CoreHapticsKeyTickDriver()
+                self.barCoreHaptics = driver
+                driver.tick(strength: self.hapticStrength)
+            } else {
+                self.barHaptics.impactOccurred(intensity: FullKeyboardView.keyTickIntensity(self.hapticStrength))
+                self.barHaptics.prepare()
+            }
         }
         viewModel.onSelectionStep = { [weak self] in
             guard let self, self.allowsKeyHaptics else { return }
@@ -914,6 +935,14 @@ final class KeyboardViewController: UIInputViewController {
         updateKeyboardTraits()
         hapticsSetting = FullKeyboardSettings().haptics
         hapticStrength = FullKeyboardSettings().hapticStrength
+        let coreTicks = FullKeyboardSettings().coreHapticsKeyTicks
+        if coreTicks != usesCoreHapticsKeyTicks {
+            usesCoreHapticsKeyTicks = coreTicks
+            if !coreTicks {
+                barCoreHaptics?.tearDown()
+                barCoreHaptics = nil
+            }
+        }
         fullKeyboard?.syncSettings()
         syncTypingLogEnabled()
         let effectiveFullAccess = dictationAccess(now: now)
@@ -1112,6 +1141,9 @@ final class KeyboardViewController: UIInputViewController {
         )
         observeDictationEdits(fromKeys: true)
         bridge.lastInsertedResultID = resultID
+        if !transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            bridge.recordSuccessfulDictation()
+        }
         showTranslationNote(translationFailure)
     }
 

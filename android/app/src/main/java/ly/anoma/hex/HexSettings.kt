@@ -50,6 +50,7 @@ import ly.anoma.hex.keyboard.KeyColor
 import ly.anoma.hex.keyboard.ClipboardHistory
 import ly.anoma.hex.keyboard.hexClip
 import ly.anoma.hex.keyboard.VoiceOnly
+import ly.anoma.hex.keyboard.HoldDelay
 import ly.anoma.hex.keyboard.KeyboardHeight
 import ly.anoma.hex.speech.*
 import ly.anoma.hex.typing.AdaptiveTouchModel
@@ -69,9 +70,10 @@ private enum class Page(val title: Int) {
     Styles(R.string.settings_style),
     Policy(R.string.settings_privacy_policy), Licences(R.string.settings_licences), Licence(R.string.settings_licences),
     Feedback(R.string.feedback_send_feedback), SecondLanguage(R.string.second_language), Diagnostics(R.string.diagnostics),
-    Replacements(R.string.words_replacements), WordsFile(R.string.words_file), KeyColors(R.string.key_color);
+    Replacements(R.string.words_replacements), WordsFile(R.string.words_file), KeyColors(R.string.key_color),
+    HoldDelays(R.string.hold_delay), Sounds(R.string.dictation_sound);
     val parent get() = when (this) {
-        Diagnostics, KeyColors -> Labs
+        Diagnostics, KeyColors, HoldDelays, Sounds -> Labs
         Language, Styles, Replacements, WordsFile -> Dictation
         Layout, Height -> Keyboard
         SecondLanguage -> Labs
@@ -100,6 +102,13 @@ internal val KeyboardHeight.label get() = when (this) {
     KeyboardHeight.ExtraTall -> R.string.keyboard_height_extra_tall
 }
 
+/** A Labs › Keyboard › Hold delay step's name. */
+internal val HoldDelay.label get() = when (this) {
+    HoldDelay.Short -> R.string.hold_delay_short
+    HoldDelay.Default -> R.string.hold_delay_default
+    HoldDelay.Long -> R.string.hold_delay_long
+}
+
 /** Faster English dictation's download problem, on its Labs row and the Dictation page's line. */
 private fun fastEnglishProblem(problem: ModelStore.Problem) = when (problem) {
     ModelStore.Problem.Connection -> R.string.fast_english_no_connection
@@ -119,7 +128,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
     var page by rememberSaveable {
         mutableStateOf(when (startPage) {
             MainActivity.PAGE_KEYBOARD -> Page.Keyboard
-            MainActivity.PAGE_DIAGNOSTICS -> Page.Diagnostics
+            MainActivity.PAGE_DIAGNOSTICS -> if (BuildConfig.DIAGNOSTICS) Page.Diagnostics else Page.Home
             else -> Page.Home
         })
     }
@@ -172,12 +181,24 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
     val english = ModelStore.english.state.collectAsState().value
     var signatureDraft by remember { mutableStateOf(speech.signatureText) }
     val emojiSuggestions = remember(revision) { typing.emojiSuggestions }
+    val emojiSearch = remember(revision) { typing.emojiSearch }
     val keyboardTools = remember(revision) { typing.keyboardTools }
+    val toolsBetweenWords = remember(revision) { typing.toolsBetweenWords }
     val clipboardHistory = remember(revision) { typing.clipboardHistory }
+    val offerCopied = remember(revision) { typing.offerCopied }
     val smartQuotes = remember(revision) { typing.smartQuotes }
     val swipeDeleteLetters = remember(revision) { typing.swipeDeleteLetters }
+    val spaceHoldCursor = remember(revision) { typing.spaceHoldCursor }
     val marksTakeFixSpace = remember(revision) { typing.marksTakeFixSpace }
+    val marksKeepSpace = remember(revision) { typing.marksKeepSpace }
+    val holdClick = remember(revision) { typing.holdClick }
+    val closingQuoteTakesSpace = remember(revision) { typing.closingQuoteTakesSpace }
+    val swiftKeyLayout = remember(revision) { typing.swiftKeyLayout }
+    val compactGerman = remember(revision) { typing.compactGerman }
+    val learnWords = remember(revision) { typing.learnWords }
     val adaptiveTouch = remember(revision) { typing.adaptiveTouch }
+    val fastTaps = remember(revision) { typing.fastTaps }
+    val letterSpaces = remember(revision) { typing.letterSpaces }
     // Labs › Keyboard › Adaptive touch: how far it has learned (labelled taps on one key plane, and whether any reads your
     // own centres), and whether the phone keeps averages, which Reset touch learning removes even with the lab off.
     val touchStatus = remember(revision, adaptiveTouch) {
@@ -187,11 +208,18 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
     var resettingTouch by remember { mutableStateOf(false) }
     val passwordManager = remember(revision) { typing.passwordManagerSuggestions }
     val voiceOnly = remember(revision) { typing.voiceOnly }
+    val voiceBarFromMenu = remember(revision) { typing.voiceBarFromMenu }
     val hexKeyLeft = remember(revision) { typing.hexKeyLeft }
+    val volumeInMenu = remember(revision) { typing.volumeInMenu }
     // Labs › Dictate from Quick Settings is the tile service's enabled state, not a preference.
     var quickDictation by remember { mutableStateOf(QuickDictation.enabled(context)) }
+    // Labs › Keyboard › Answer apps' speech requests is the speech activity's enabled state, not a preference.
+    var speechRequests by remember { mutableStateOf(SpeechRequests.enabled(context)) }
+    val dictationSounds = remember(revision) { speech.dictationSounds }
+    val soundSet = remember(revision) { speech.soundSet }
     val keyColors = remember(revision) { typing.keyColors }
     val keyColor = remember(revision) { typing.keyColor }
+    val holdDelay = remember(revision) { typing.holdDelay }
     val testOnHome = remember(revision) { typing.testKeyboardOnHome }
     // A hidden field or leaving Labs shows the saved line again, never an unsaved draft.
     LaunchedEffect(page, signature) { if (page != Page.Labs || !signature) signatureDraft = speech.signatureText }
@@ -408,18 +436,39 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                     }
                     Page.Privacy -> {
                         // A statement, not rows that look tappable.
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Image(painterResource(R.drawable.ic_lock), null, Modifier.size(15.dp), colorFilter = ColorFilter.tint(colorResource(R.color.ink)))
-                            Spacer(Modifier.width(8.dp)); Label(stringResource(R.string.settings_privacy_line), weight = FontWeight.Medium)
+                        // The promise is never cut short: it wraps, with the lock beside its first line.
+                        Row(verticalAlignment = Alignment.Top) {
+                            Image(painterResource(R.drawable.ic_lock), null, Modifier.padding(top = 3.dp).size(15.dp), colorFilter = ColorFilter.tint(colorResource(R.color.ink)))
+                            Spacer(Modifier.width(8.dp)); Label(stringResource(R.string.settings_privacy_line), weight = FontWeight.Medium, lines = Int.MAX_VALUE)
                         }
                         Label(stringResource(R.string.settings_privacy_detail), muted = true, size = 14, lines = Int.MAX_VALUE)
+                        // What each lab keeps, one row per lab under its own name: rows with no arrow, so they read as a
+                        // list, not as links. The policy, one tap below, keeps the long form.
+                        Label(stringResource(R.string.settings_privacy_labs), muted = true, size = 14, lines = Int.MAX_VALUE)
+                        Card {
+                            listOf(R.string.learn_fixes to R.string.settings_privacy_lab_fixes,
+                                R.string.adaptive_touch to R.string.settings_privacy_lab_touch,
+                                R.string.fast_taps to R.string.settings_privacy_lab_fast_taps,
+                                R.string.pick_model to R.string.settings_privacy_lab_model,
+                                R.string.clipboard_history to R.string.settings_privacy_lab_clipboard,
+                                R.string.imported_words to R.string.settings_privacy_lab_words,
+                                R.string.learn_words to R.string.settings_privacy_lab_learned).forEachIndexed { i, (name, keeps) ->
+                                if (i != 0) Rule()
+                                Entry(stringResource(name), stringResource(keeps), titleLines = Int.MAX_VALUE, noteLines = Int.MAX_VALUE)
+                            }
+                        }
+                        Label(stringResource(R.string.settings_privacy_feedback), muted = true, size = 14, lines = Int.MAX_VALUE)
+                        // Hex Preview's update check; Play builds have none.
+                        stringResource(R.string.settings_privacy_updates).takeIf { it.isNotEmpty() }?.let {
+                            Label(it, muted = true, size = 14, lines = Int.MAX_VALUE)
+                        }
                         Card {
                             Entry(stringResource(R.string.settings_privacy_policy), action = { open(Page.Policy) })
                             Rule(); Entry(stringResource(R.string.settings_licences), action = { open(Page.Licences) })
                         }
                     }
                     Page.Feedback -> FeedbackForm(done = { open(Page.Home) })
-                    Page.Diagnostics -> DiagnosticsPage()
+                    Page.Diagnostics -> if (BuildConfig.DIAGNOSTICS) DiagnosticsPage()
                     Page.Replacements -> WordReplacementsPage(speech, words, revision)
                     Page.WordsFile -> WordsFilePage(speech, words, revision)
                     Page.Labs -> {
@@ -509,7 +558,8 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                                                 lines = 2, mod = Modifier.weight(1f))
                                             Action(stringResource(R.string.learn_fixes_cancel)) { forgetting = false }
                                             Action(stringResource(R.string.learn_fixes_delete_action)) {
-                                                fixStore.clear(); AdaptiveTouchStore.clear(context); forgetting = false
+                                                fixStore.clear(); AdaptiveTouchStore.clear(context); typing.forgetFastTapsGain()
+                                                forgetting = false
                                             }
                                         }
                                     } else {
@@ -521,6 +571,9 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                                     quickDictation, noteLines = Int.MAX_VALUE) {
                                     QuickDictation.setEnabled(context, it); quickDictation = it
                                 }
+                                Rule()
+                                // Labs › Dictation sounds: off, dictation is silent and no sound is loaded.
+                                DictationSoundRows(dictationSounds, soundSet, { speech.dictationSounds = it }) { open(Page.Sounds) }
                             }
                             Label(stringResource(R.string.labs_output), muted = true, size = 14,
                                 mod = Modifier.padding(start = 16.dp))
@@ -567,8 +620,16 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                                 Toggle(stringResource(R.string.emoji_suggestions), stringResource(R.string.emoji_suggestions_detail),
                                     emojiSuggestions) { typing.emojiSuggestions = it }
                                 Rule()
+                                // Labs › Keyboard › Emoji search: off, the emoji panel has no search bar.
+                                Toggle(stringResource(R.string.emoji_search), stringResource(R.string.emoji_search_detail),
+                                    emojiSearch) { typing.emojiSearch = it }
+                                Rule()
                                 Toggle(stringResource(R.string.keyboard_tools), stringResource(R.string.keyboard_tools_detail),
                                     keyboardTools) { typing.keyboardTools = it }
+                                Rule()
+                                // Labs › Keyboard › Keyboard tools between words: needs Keyboard tools; off, the strip is as before.
+                                Toggle(stringResource(R.string.tools_between_words), stringResource(R.string.tools_between_words_detail),
+                                    toolsBetweenWords, noteLines = Int.MAX_VALUE) { typing.toolsBetweenWords = it }
                                 Rule()
                                 Toggle(stringResource(R.string.smart_quotes), stringResource(R.string.smart_quotes_detail),
                                     smartQuotes) { typing.smartQuotes = it }
@@ -576,10 +637,46 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                                 Toggle(stringResource(R.string.swipe_delete_letters), stringResource(R.string.swipe_delete_letters_detail),
                                     swipeDeleteLetters) { typing.swipeDeleteLetters = it }
                                 Rule()
+                                DeleteWordsRows(typing, revision)
+                                Rule()
+                                // Labs › Keyboard › Hold delay: Default is today's timing, so it is the lab off.
+                                Entry(stringResource(R.string.hold_delay), stringResource(R.string.hold_delay_detail),
+                                    value = stringResource(holdDelay.label), action = { open(Page.HoldDelays) })
+                                Rule()
+                                // Labs › Keyboard › Hold space to move the cursor: off, holding the space bar opens the language menu.
+                                Toggle(stringResource(R.string.space_hold_cursor), stringResource(R.string.space_hold_cursor_detail),
+                                    spaceHoldCursor) { typing.spaceHoldCursor = it }
+                                Rule()
                                 ImportedWordsRows(typing, revision)
                                 Rule()
                                 Toggle(stringResource(R.string.marks_take_fix_space), stringResource(R.string.marks_take_fix_space_detail),
                                     marksTakeFixSpace) { typing.marksTakeFixSpace = it }
+                                Rule()
+                                Toggle(stringResource(R.string.marks_keep_space), stringResource(R.string.marks_keep_space_detail),
+                                    marksKeepSpace) { typing.marksKeepSpace = it }
+                                Rule()
+                                Toggle(stringResource(R.string.hold_click), stringResource(R.string.hold_click_detail),
+                                    holdClick) { typing.holdClick = it }
+                                Rule()
+                                Toggle(stringResource(R.string.closing_quote_takes_space), stringResource(R.string.closing_quote_takes_space_detail),
+                                    closingQuoteTakesSpace) { typing.closingQuoteTakesSpace = it }
+                                Rule()
+                                Toggle(stringResource(R.string.swiftkey_layout), stringResource(R.string.swiftkey_layout_detail),
+                                    swiftKeyLayout) { typing.swiftKeyLayout = it }
+                                Rule()
+                                Toggle(stringResource(R.string.compact_german), stringResource(R.string.compact_german_detail),
+                                    compactGerman) { typing.compactGerman = it }
+                                Rule()
+                                Toggle(stringResource(R.string.learn_words), stringResource(R.string.learn_words_detail),
+                                    learnWords) { typing.learnWords = it }
+                                Rule()
+                                // Labs › Keyboard › Looser fast taps: off, every tap is read with the same spread, nothing is tuned,
+                                // and what it tuned is forgotten.
+                                Toggle(stringResource(R.string.fast_taps), stringResource(R.string.fast_taps_detail),
+                                    fastTaps, noteLines = Int.MAX_VALUE) { typing.fastTaps = it; if (!it) typing.forgetFastTapsGain() }
+                                Rule()
+                                Toggle(stringResource(R.string.letter_spaces), stringResource(R.string.letter_spaces_detail),
+                                    letterSpaces) { typing.letterSpaces = it }
                                 Rule()
                                 // Labs › Keyboard › Adaptive touch: off, the keys read the drawn centres and learn nothing;
                                 // what was learned stays on the phone until Reset touch learning or Delete what Hex learned.
@@ -614,6 +711,10 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                                     if (it) ClipboardHistory.begin(context) else ClipboardHistory.deleteAll(context)
                                 }
                                 Rule()
+                                // Labs › Keyboard › Offer what I just copied: reads only what Clipboard history keeps.
+                                Toggle(stringResource(R.string.offer_copied), stringResource(R.string.offer_copied_detail),
+                                    offerCopied, noteLines = Int.MAX_VALUE) { typing.offerCopied = it }
+                                Rule()
                                 Toggle(stringResource(R.string.password_manager_suggestions),
                                     stringResource(R.string.password_manager_suggestions_detail),
                                     passwordManager) { typing.passwordManagerSuggestions = it }
@@ -621,9 +722,25 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                                 Toggle(stringResource(R.string.voice_only_mode), stringResource(R.string.voice_only_detail),
                                     voiceOnly) { typing.voiceOnly = it; VoiceOnly.setEnabledFromSettings(context, it) }
                                 Rule()
+                                Toggle(stringResource(R.string.speech_requests), stringResource(R.string.speech_requests_detail),
+                                    speechRequests, noteLines = Int.MAX_VALUE) {
+                                    SpeechRequests.setEnabled(context, it); speechRequests = it
+                                }
+                                Rule()
+                                // Labs › Keyboard › Voice bar from the Hex menu: off, the Hex menu has no Voice only.
+                                Toggle(stringResource(R.string.voice_bar_from_menu), stringResource(R.string.voice_bar_from_menu_detail),
+                                    voiceBarFromMenu) { typing.voiceBarFromMenu = it }
+                                Rule()
                                 // Labs › Keyboard › Hex key on the left: off, the Hex key stays at the strip's right end.
                                 Toggle(stringResource(R.string.hex_key_left), stringResource(R.string.hex_key_left_detail),
                                     hexKeyLeft) { typing.hexKeyLeft = it }
+                                Rule()
+                                // Labs › Keyboard › Volume in the Hex menu: off, the Hex menu has no Volume row.
+                                Toggle(stringResource(R.string.volume_in_menu), stringResource(R.string.volume_in_menu_detail),
+                                    volumeInMenu) { typing.volumeInMenu = it }
+                                Rule()
+                                // Labs › Keyboard › Key click volume: off, the keys click at the phone's own level.
+                                KeyClickRows(typing, revision)
                                 Rule()
                                 // Labs › Keyboard › Key colors: iPhone Hex's key themes, the keys only. Off, the keys are
                                 // Automatic's whatever Color says; the choice is kept for the next time it is on.
@@ -669,6 +786,14 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                             Entry(stringResource(it.label), value = if (it == keyColor) "✓" else "", action = { typing.keyColor = it; open(Page.Labs) })
                         }
                     }
+                    Page.HoldDelays -> Card {
+                        HoldDelay.entries.forEachIndexed { i, it ->
+                            if (i != 0) Rule()
+                            Entry(stringResource(it.label), stringResource(R.string.hold_delay_millis, it.millis),
+                                value = if (it == holdDelay) "✓" else "", action = { typing.holdDelay = it; open(Page.Labs) })
+                        }
+                    }
+                    Page.Sounds -> SoundSetPage(soundSet) { speech.soundSet = it }
                     Page.Styles -> Card {
                         Style.entries.forEachIndexed { i, it ->
                             if (i != 0) Rule()
@@ -753,11 +878,11 @@ private fun reflow(lines: List<String>) = buildString {
     }
 }
 @Composable internal fun Entry(title: String, note: String? = null, value: String = "›", action: (() -> Unit)? = null,
-                               titleLines: Int = 1) {
+                               titleLines: Int = 1, noteLines: Int = 2) {
     val click = if (action != null) Modifier.clickable(role = Role.Button, onClick = action) else Modifier
     Row(Modifier.fillMaxWidth().then(click).heightIn(min = 52.dp).padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        RowTitle(title, note, titleLines = titleLines)
+        RowTitle(title, note, noteLines, titleLines)
         if (action != null && value.isNotEmpty()) Label(value, muted = true, size = if (value == "›") 22 else 15)
     }
 }

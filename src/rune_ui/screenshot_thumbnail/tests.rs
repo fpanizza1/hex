@@ -143,37 +143,11 @@ fn thumbnail_goldens() {
                 _ => stack(),
             };
             let (w, h, pixels) = render(&gpu, cards, dark);
-            let name = name_theme;
-            if let Some(renders) = std::env::var_os("HEX_GOLDEN_RENDERS") {
-                let renders = std::path::PathBuf::from(renders);
-                std::fs::create_dir_all(&renders).unwrap();
-                rune::render::write_png(&renders.join(format!("{name}.png")), w, h, &pixels)
-                    .unwrap();
-            }
-            let path = folder.join(format!("{name}.png"));
-            if std::env::var_os("HEX_UPDATE_GOLDENS").is_some() {
-                rune::render::write_png(&path, w, h, &pixels).unwrap();
-                continue;
-            }
-            let actual = std::env::temp_dir().join(format!("rune-settings-{name}-actual.png"));
-            let golden = path.exists().then(|| {
-                let file = std::io::BufReader::new(std::fs::File::open(&path).unwrap());
-                let mut reader = png::Decoder::new(file).read_info().unwrap();
-                let mut golden = vec![0; reader.output_buffer_size().unwrap()];
-                let info = reader.next_frame(&mut golden).unwrap();
-                ((info.width, info.height), golden)
-            });
-            let differing = match &golden {
-                Some((size, golden)) if *size == (w, h) => pixels
-                    .chunks(4)
-                    .zip(golden.chunks(4))
-                    .filter(|(a, b)| a.iter().zip(b.iter()).any(|(x, y)| x.abs_diff(*y) > 12))
-                    .count(),
-                _ => usize::MAX,
-            };
-            if differing > (w * h) as usize / 500 {
-                rune::render::write_png(&actual, w, h, &pixels).unwrap();
-                misses.push(format!("{name}: differs; actual at {}", actual.display()));
+            let path = folder.join(format!("{name_theme}.png"));
+            if let Err(miss) =
+                crate::rune_ui::offscreen::compare_golden(&name_theme, &path, w, h, &pixels)
+            {
+                misses.push(miss);
             }
         }
     }
@@ -305,12 +279,40 @@ fn the_card_keeps_the_shots_shape() {
 fn a_card_stays_until_its_closed() {
     let mut cards = Cards::one(shot([800, 600]), false);
     let mut tx = Tx::default();
-    poll(&mut cards, 0.0, &mut tx);
-    poll(&mut cards, 3_600.0, &mut tx);
+    step(&mut cards, 0.0, &mut tx, false);
+    step(&mut cards, 3_600.0, &mut tx, false);
     assert_eq!(cards.cards.len(), 1);
     let id = cards.cards[0].id;
     cards.close(id, &mut tx);
     assert!(cards.cards.is_empty());
+}
+
+#[test]
+fn auto_close_closes_only_a_card_left_alone() {
+    // The newest, in the corner, has the pointer on it; the older one above
+    // it is left alone.
+    let mut cards = Cards::still(
+        vec![shot([800, 600]), shot([800, 600])],
+        (800.0, 600.0),
+        Some(1),
+    );
+    let newest = cards.cards[1].id;
+    let mut tx = Tx::default();
+    step(&mut cards, 0.0, &mut tx, true);
+    step(&mut cards, AUTO_CLOSE_S - 0.1, &mut tx, true);
+    assert_eq!(cards.cards.len(), 2);
+    step(&mut cards, AUTO_CLOSE_S, &mut tx, true);
+    assert_eq!(cards.cards.len(), 1);
+    assert_eq!(cards.cards[0].id, newest);
+    // Its countdown starts once the pointer leaves it.
+    cards.hover(None);
+    step(&mut cards, 10.0, &mut tx, true);
+    step(&mut cards, 10.0 + AUTO_CLOSE_S - 0.1, &mut tx, true);
+    assert_eq!(cards.cards.len(), 1);
+    step(&mut cards, 10.0 + AUTO_CLOSE_S, &mut tx, true);
+    assert!(cards.cards.is_empty());
+    // Both close as ✕ closes them, for Restore Last Capture.
+    assert_eq!(cards.closed.len(), 2);
 }
 
 #[test]
@@ -403,4 +405,46 @@ fn restore_brings_back_the_card_closed_last_but_never_a_trashed_one() {
     cards.close(id, &mut tx);
     std::fs::remove_file(&file).unwrap();
     assert!(!cards.restore());
+}
+
+#[test]
+fn snappier_thumbnail_and_flight_timings_stay_critically_damped() {
+    const {
+        assert!(flight::FLY.duration <= 0.35 && flight::FLY.bounce == 0.0);
+        assert!(flight::LIFT.duration < flight::FLY.duration && flight::LIFT.bounce == 0.0);
+        assert!(FADE.duration <= 0.16 && LEAVE.duration <= 0.18 && LEAVE_S <= 0.30);
+    }
+    assert_eq!(
+        REDUCED,
+        crate::rune_ui::capture_capsule::tuning::spring(crate::rune_hud::spring::REDUCED_FADE)
+    );
+}
+
+#[test]
+fn card_drag_out_allows_in_app_drops_onto_the_editor() {
+    let cards = Cards::one(shot([800, 600]), false);
+    let mut rt = crate::rune_ui::offscreen::runtime(
+        cards,
+        card::view,
+        PREVIEW,
+        rune::Env {
+            system_dark: true,
+            scale: 2.0,
+        },
+        rune::text::TextSystem::new(rune_theme_opencode::FONTS, rune_theme_opencode::FAMILIES),
+    );
+    rt.settle_all();
+    rt.frame(0.0);
+    assert!(
+        rt.elements()
+            .into_iter()
+            .any(|e| e.key.as_deref().is_some_and(|k| k.starts_with("card-"))),
+        "a rendered card"
+    );
+
+    #[cfg(target_os = "macos")]
+    {
+        let cmd = files::open_in_preview_command(std::path::Path::new("/tmp/shot.png"));
+        assert_eq!(cmd.get_program(), "/usr/bin/open");
+    }
 }

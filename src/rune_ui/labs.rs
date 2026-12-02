@@ -2,9 +2,9 @@
 //! (`crate::labs`), each off by default. Discover shows what's new, then
 //! every lab as a card under its group's collapsible header, and Turned on
 //! what's on. Each card shows its description and switch, and while on any
-//! settings the lab has of its own. A feature with its own pane (Meetings,
-//! Voice Filter, Playground, Modes editor) joins the main sidebar while on
-//! and is hidden while off.
+//! settings the lab has of its own. A feature with its own pane (Voice Filter,
+//! Modes editor) joins the main sidebar while on and is hidden
+//! while off.
 
 mod clipboard_phrase;
 mod group;
@@ -40,8 +40,8 @@ pub(super) static LABS_ICON: Icon = Icon {
 };
 
 /// The main sidebar's panes, in order: General, Output, the Modes editor
-/// while its lab is on, History, then the features turned on (Meetings and
-/// Voice Filter from Labs, Annotate in dev builds).
+/// while its lab is on, History, Meetings, Annotate, and Voice Filter while
+/// its lab or driver is on.
 pub(super) fn main_panes(ui: &Ui) -> Vec<Pane> {
     let mut panes = vec![Pane::General, Pane::Output];
     if Pane::Modes.shown(ui) {
@@ -61,7 +61,7 @@ pub(super) fn order(ui: &Ui) -> Vec<Pane> {
     main_panes(ui)
 }
 
-/// A sidebar item that isn't a pane: Labs, or the playground. Its slot
+/// A sidebar item that isn't a pane (Labs). Its slot
 /// takes presses in the gaps around it too; assistive technology sees the
 /// item alone, selected while `on`. A focusable item joins the navigation
 /// list's arrows.
@@ -116,22 +116,6 @@ fn nav_row(
         .pb(NAV_ROW_GAP / 2.0)
         .on_press_tx(move |ui: &mut Ui, tx: &mut Tx| in_slot(ui, tx))
         .child(item.grow(1.0))
-}
-
-/// The Playground item while Labs › Playground is on (dev builds only): it
-/// opens it.
-pub(super) fn playground_nav(ui: &Ui, p: Paint) -> Option<El> {
-    (Feature::Playground.shipped() && ui.settings.labs.playground).then(|| {
-        nav_row(
-            p,
-            "nav-playground",
-            &SPARKLES,
-            "Playground",
-            false,
-            false,
-            |_: &mut Ui, tx: &mut Tx| tx.open_playground(),
-        )
-    })
 }
 
 /// The Labs item: opens the Labs page.
@@ -654,9 +638,6 @@ fn rows(ui: &Ui) -> Vec<Row> {
         None => row(feature, icon),
     };
     let mut rows = Vec::new();
-    if caps.meetings {
-        rows.push(row(Feature::Meetings, Some(Pane::Meetings.icon())));
-    }
     if caps.fun && Feature::VoiceFilter.managed().is_some() {
         rows.push(row(Feature::VoiceFilter, Some(&VOICE_FILTER_ICON)));
     } else if caps.fun {
@@ -673,7 +654,6 @@ fn rows(ui: &Ui) -> Vec<Row> {
             ..voice_filter
         });
     }
-    rows.push(row(Feature::Playground, Some(&SPARKLES)));
     let live_text = row(Feature::LiveText, Some(&WAVE));
     rows.push(Row {
         note: live_text_note(ui),
@@ -710,6 +690,16 @@ fn rows(ui: &Ui) -> Vec<Row> {
         // macOS's menu bar, capsule, and Meetings pane offer the switch.
         if cfg!(target_os = "macos") {
             rows.push(row(Feature::MeetingMicrophoneMute, None));
+            rows.push(row(Feature::MeetingRadar, None));
+        }
+        // macOS's Accessibility client and Windows's UI Automation reader
+        // read the call app's window.
+        if cfg!(any(target_os = "macos", target_os = "windows")) {
+            rows.push(row(Feature::MeetingSpeakerNames, None));
+        }
+        // macOS's status item shows the elapsed time beside the mark.
+        if cfg!(target_os = "macos") {
+            rows.push(row(Feature::HideMeetingMenuBarTimer, None));
         }
         // macOS's status item lists them, from the meeting controller's own
         // calendar read.
@@ -796,6 +786,9 @@ fn rows(ui: &Ui) -> Vec<Row> {
             // macOS's status item offers Pause Hex while its keyboard
             // listener stays up.
             rows.push(row(Feature::PauseMenu, None));
+            // macOS's status item offers Start Dictation through the
+            // listener's own toggle.
+            rows.push(row(Feature::DictationMenu, None));
             // macOS's app menu Quit Hex closes the window instead.
             // macOS's HUD reads the screen's notch from NSScreen.
             rows.push(row(Feature::NotchIndicator, Some(&WAVE)));
@@ -803,13 +796,29 @@ fn rows(ui: &Ui) -> Vec<Row> {
             rows.push(row(Feature::HudHeight, Some(&PANEL)));
             // macOS's HUD reads the pointer from NSEvent as it places itself.
             rows.push(row(Feature::IndicatorFollowsMouse, Some(&WAVE)));
+            // macOS's HUD and floating surfaces draw the glass shell, and
+            // the HUD reveals Lock -> Submit on hover while recording.
+            rows.push(row(Feature::LiquidGlassHud, Some(&SPARKLES)));
+            // macOS's AppKit URL opener and CoreGraphics pixel scroll wheel
+            // drive silent navigation with a companion HUD echo.
+            rows.push(row(Feature::VoiceRemote, Some(&WAVE)));
             // Hex's session tap takes the shortcut; ScreenCaptureKit shoots.
             #[cfg(hex_capture)]
             rows.push(row(Feature::Screenshots, Some(&CAMERA)));
+            // The screenshot cards' own poll closes a card left alone.
+            #[cfg(hex_capture)]
+            rows.push(row(Feature::ScreenshotAutoClose, Some(&CAMERA)));
             // macOS 27's SCClipBufferingOutput keeps a rolling 15 s display ring in replayd.
             #[cfg(hex_capture)]
             if Feature::AnnotateReplay.on_this_os() {
                 rows.push(row(Feature::AnnotateReplay, Some(Pane::Annotate.icon())));
+            }
+            // Hex's session tap hands a finished capsule the capture shortcut.
+            #[cfg(hex_capture)]
+            if ui.platform.scrawl.is_some() {
+                rows.push(row(Feature::AnnotateShortcutPastes, Some(&KEYBOARD)));
+                // Hex's session tap hands the open suggestions their arrow keys.
+                rows.push(row(Feature::AnnotateArrowSuggestions, Some(&KEYBOARD)));
             }
         }
     }
@@ -848,6 +857,14 @@ fn rows(ui: &Ui) -> Vec<Row> {
     rows.push(row(Feature::SpokenFormatting, None));
     rows.push(row(Feature::SpokenSymbols, None));
     rows.push(row(Feature::FillerWords, None));
+    // Core ML runs the v1 tagger, and only macOS builds link its bridge, so
+    // Linux renders of macOS scenes leave it out.
+    if caps.os == super::platform::Os::Macos && cfg!(target_os = "macos") {
+        rows.push(row(Feature::CleanupTagger, Some(&SPARKLES)));
+    }
+    // Every OS runs the v2 tagger (Core ML on macOS, pure-Rust ONNX on Windows
+    // and Linux) in developer builds.
+    rows.push(row(Feature::CleanupTaggerV2, Some(&SPARKLES)));
     // Every OS writes each dictation in the chosen style after its
     // corrections and before its transformations.
     rows.push(row(Feature::DictationStyle, None));
@@ -874,6 +891,17 @@ fn rows(ui: &Ui) -> Vec<Row> {
                 ..neutral
             },
         });
+        // The same local model again, restructuring a chosen mode's
+        // dictations into a prompt for a coding agent.
+        let prompt = row(Feature::PromptRewrite, Some(&SPARKLES));
+        rows.push(match Feature::PromptRewrite.managed() {
+            Some(_) => prompt,
+            None => Row {
+                locked: !ui.platform.notes.is_available() && !prompt.on,
+                note: super::platform_settings::clean_up_note(ui.platform.notes),
+                ..prompt
+            },
+        });
     }
     rows.push(row(Feature::HistoryStats, None));
     rows.push(row(Feature::HistoryStatsStrip, None));
@@ -886,6 +914,7 @@ fn rows(ui: &Ui) -> Vec<Row> {
     rows.push(row(Feature::OutputFixes, Some(&BOOK)));
     // The Modes editor's card carries its pane.
     rows.push(row(Feature::ModesEditor, Some(Pane::Modes.icon())));
+    rows.push(row(Feature::SkipShortRewrites, Some(&TIMER)));
     rows.push(row(Feature::VoicePrompt, None));
     // macOS's Accessibility reads the text element's caret and nearby text.
     if caps.os == super::platform::Os::Macos {
@@ -965,7 +994,14 @@ fn rows(ui: &Ui) -> Vec<Row> {
         rows.push(row(Feature::CopyCaptureZip, Some(&FOLDER)));
         rows.push(row(Feature::AnnotateAgentTools, Some(&TERMINAL)));
         rows.push(row(Feature::AnnotateAgentInstall, Some(&TERMINAL)));
-        rows.push(row(Feature::DictateWhileAnnotating, Some(&KEYBOARD)));
+        rows.push(row(
+            Feature::AnnotateLastSession,
+            Some(Pane::Annotate.icon()),
+        ));
+        rows.push(row(
+            Feature::AnnotateRepeatSend,
+            Some(Pane::Annotate.icon()),
+        ));
         let locked = crate::policy::Policy::current().locks(crate::policy::Lock::Annotate);
         rows.push(Row {
             lab: Lab::Annotate,
@@ -1041,9 +1077,7 @@ fn row_key(lab: Lab) -> &'static str {
         Lab::Annotate => return "lab-annotate",
     };
     match feature {
-        Feature::Meetings => "lab-meetings",
         Feature::VoiceFilter => "lab-voice-filter",
-        Feature::Playground => "lab-playground",
         Feature::LiveText => "lab-live-text",
         Feature::FasterLiveText => "lab-faster-live-text",
         Feature::FailureNotices => "lab-failure-notices",
@@ -1065,6 +1099,9 @@ fn row_key(lab: Lab) -> &'static str {
         Feature::FillerWords => "lab-filler-words",
         Feature::CleanUpWithAppleIntelligence => "lab-clean-up",
         Feature::NeutralVoice => "lab-neutral-voice",
+        Feature::PromptRewrite => "lab-prompt-rewrite",
+        Feature::CleanupTagger => "lab-clean-up-what-i-say",
+        Feature::CleanupTaggerV2 => "lab-clean-up-what-i-say-v2",
         Feature::SecondDictationShortcut => "lab-second-dictation-shortcut",
         Feature::MoreDictationShortcuts => "lab-more-dictation-shortcuts",
         Feature::TerminalPasteShortcut => "lab-terminal-paste-shortcut",
@@ -1107,7 +1144,10 @@ fn row_key(lab: Lab) -> &'static str {
         Feature::CopyCaptureZip => "lab-copy-capture-zip",
         Feature::AnnotateAgentTools => "lab-annotate-agent-tools",
         Feature::AnnotateAgentInstall => "lab-annotate-agent-install",
-        Feature::DictateWhileAnnotating => "lab-dictate-while-annotating",
+        Feature::AnnotateShortcutPastes => "lab-annotate-shortcut-pastes",
+        Feature::AnnotateLastSession => "lab-annotate-last-session",
+        Feature::AnnotateRepeatSend => "lab-annotate-repeat-send",
+        Feature::AnnotateArrowSuggestions => "lab-annotate-arrow-suggestions",
         Feature::MeetingImport => "lab-meeting-import",
         Feature::TranscriptEdits => "lab-transcript-edits",
         Feature::OpenCodeInWsl => "lab-opencode-in-wsl",
@@ -1126,6 +1166,7 @@ fn row_key(lab: Lab) -> &'static str {
         Feature::VoiceIsolation => "lab-voice-isolation",
         Feature::HoldThroughKeys => "lab-hold-through-keys",
         Feature::ModesEditor => "lab-modes-editor",
+        Feature::SkipShortRewrites => "lab-skip-short-rewrites",
         Feature::DropTranscribe => "lab-drop-transcribe",
         Feature::VocabularyFiles => "lab-vocabulary-files",
         Feature::VocabularyMenu => "lab-vocabulary-menu",
@@ -1136,6 +1177,13 @@ fn row_key(lab: Lab) -> &'static str {
         Feature::MeetingIndicatorDisplay => "lab-meeting-indicator-display",
         Feature::MeetingAudioSource => "lab-meeting-audio-source",
         Feature::MiddleMouseDictation => "lab-middle-mouse-dictation",
+        Feature::MeetingSpeakerNames => "lab-meeting-speaker-names",
+        Feature::ScreenshotAutoClose => "lab-screenshot-auto-close",
+        Feature::HideMeetingMenuBarTimer => "lab-hide-meeting-menu-bar-timer",
+        Feature::DictationMenu => "lab-dictation-menu",
+        Feature::LiquidGlassHud => "lab-liquid-glass-hud",
+        Feature::VoiceRemote => "lab-voice-remote",
+        Feature::MeetingRadar => "lab-meeting-radar",
     }
 }
 

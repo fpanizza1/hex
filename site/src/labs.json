@@ -2,19 +2,6 @@
   "labs": [
     {
       "added": "2026-10-30",
-      "group": "meetings",
-      "groupTitle": "Meetings",
-      "id": "meetings",
-      "oses": [
-        "macos",
-        "windows",
-        "linux"
-      ],
-      "summary": "Record calls and keep a written copy",
-      "title": "Meetings (beta)"
-    },
-    {
-      "added": "2026-10-30",
       "group": "dictation",
       "groupTitle": "Dictation",
       "id": "live-text",
@@ -277,6 +264,28 @@
       ],
       "summary": "Rewrite dictations in chosen modes into plain, neutral wording on this Mac, so your writing style doesn't show",
       "title": "Neutral voice"
+    },
+    {
+      "added": "2026-11-30",
+      "group": "output",
+      "groupTitle": "Output",
+      "id": "prompt-rewrite",
+      "oses": [
+        "macos"
+      ],
+      "summary": "Turn dictations in chosen modes into a short prompt for coding agents on this Mac: the goal first, then constraints, done when, and open questions as lists",
+      "title": "Rewrite as a prompt"
+    },
+    {
+      "added": "2026-11-26",
+      "group": "output",
+      "groupTitle": "Output",
+      "id": "clean-up-what-i-say",
+      "oses": [
+        "macos"
+      ],
+      "summary": "Remove ums, repeats, and things you correct out loud from English dictations, with a small model on this Mac that never adds a word",
+      "title": "Clean up what I say"
     },
     {
       "added": "2026-10-31",
@@ -844,6 +853,19 @@
       "title": "Modes editor"
     },
     {
+      "added": "2026-12-01",
+      "group": "output",
+      "groupTitle": "Output",
+      "id": "skip-short-rewrites",
+      "oses": [
+        "macos",
+        "windows",
+        "linux"
+      ],
+      "summary": "Short dictations paste without the OpenCode rewrite, under a word count you set per mode",
+      "title": "Paste short dictations fast"
+    },
+    {
       "added": "2026-11-13",
       "group": "models",
       "groupTitle": "Models",
@@ -1024,6 +1046,51 @@
       ],
       "summary": "Hold the middle mouse button for half a second to start dictating hands-free, and again to finish. Escape cancels",
       "title": "Middle mouse dictation"
+    },
+    {
+      "added": "2026-11-27",
+      "group": "meetings",
+      "groupTitle": "Meetings",
+      "id": "speaker-names",
+      "oses": [
+        "macos",
+        "windows"
+      ],
+      "summary": "Read who is speaking from Slack huddles to name remote speakers in meeting transcripts",
+      "title": "Speaker names"
+    },
+    {
+      "added": "2026-11-30",
+      "group": "meetings",
+      "groupTitle": "Meetings",
+      "id": "hide-meeting-menu-bar-timer",
+      "oses": [
+        "macos"
+      ],
+      "summary": "Show only Hex's recording icon in the menu bar while a meeting records, without the elapsed time beside it",
+      "title": "Hide meeting timer in menu bar"
+    },
+    {
+      "added": "2026-11-30",
+      "group": "shortcuts",
+      "groupTitle": "Shortcuts",
+      "id": "dictation-menu",
+      "oses": [
+        "macos"
+      ],
+      "summary": "Add Start Dictation to the menu bar, for when the shortcut doesn't reach Hex",
+      "title": "Dictate from menu bar"
+    },
+    {
+      "added": "2026-11-30",
+      "group": "dictation",
+      "groupTitle": "Dictation",
+      "id": "liquid-glass-hud",
+      "oses": [
+        "macos"
+      ],
+      "summary": "Give the dictation HUD and Hex's floating panels a smoked Liquid Glass shell, and a hover button to lock or finish dictation",
+      "title": "Liquid Glass HUD"
     }
   ]
 }

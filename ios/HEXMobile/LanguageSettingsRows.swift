@@ -21,19 +21,21 @@ struct DictationLanguageRow: View {
     var body: some View {
         VStack(spacing: 0) {
             LanguageRowDivider()
-            HStack(spacing: 12) {
+            SettingsAdaptiveRow(stacksFrom: .accessibility1) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Dictation language")
-                        .font(.system(size: 15, weight: .regular))
+                        .font(.body)
                         .foregroundStyle(HexTheme.textBase)
+                        .settingsRowTitle()
                     if dictation.dictationLanguage == nil, let detail = followsKeyboard ?? automaticName {
                         Text(detail)
-                            .font(.system(size: 12))
+                            .font(.footnote)
                             .foregroundStyle(HexTheme.textMuted)
                             .lineLimit(followsKeyboard == nil ? 1 : 2)
+                            .settingsRowDetail()
                     }
                 }
-                Spacer(minLength: 8)
+            } control: {
                 Menu {
                     Button {
                         dictation.setDictationLanguage(nil)
@@ -69,9 +71,9 @@ struct DictationLanguageRow: View {
                             dictation.setDictationLanguage(option.id)
                         } label: {
                             if dictation.dictationLanguage == option.id {
-                                Label(option.name, systemImage: "checkmark")
+                                Label(name(for: option.id), systemImage: "checkmark")
                             } else {
-                                Text(option.name)
+                                Text(name(for: option.id))
                             }
                         }
                     }
@@ -83,7 +85,7 @@ struct DictationLanguageRow: View {
             .frame(minHeight: 48)
             if listsOnDeviceLanguages {
                 Text("To add a language, turn on its keyboard and dictation in Settings › General › Keyboard.")
-                    .font(.system(size: 12))
+                    .font(.footnote)
                     .foregroundStyle(HexTheme.textMuted)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -111,16 +113,12 @@ struct DictationLanguageRow: View {
             options = OnDeviceSpeechLanguages.options()
             listsOnDeviceLanguages = true
             refreshLanguageChoices()
-            automaticName = OnDeviceSpeechLanguages.automatic().map { SpeechLanguagePicker.displayName(for: $0) }
+            automaticName = OnDeviceSpeechLanguages.automatic().map { name(for: $0) }
             return
         }
         options = await AppleSpeechLanguages.options()
         refreshLanguageChoices()
-        automaticName = await AppleSpeechLanguages.automatic().map {
-            HinglishSettings().name(for: $0.identifier)
-                ?? GreeklishSettings().name(for: $0.identifier)
-                ?? SpeechLanguagePicker.displayName(for: $0.identifier)
-        }
+        automaticName = await AppleSpeechLanguages.automatic().map { name(for: $0.identifier) }
     }
 
     @MainActor
@@ -149,7 +147,7 @@ struct DictationLanguageRow: View {
                 preferred: preferred,
                 region: region
             ) else { continue }
-            names.append(SpeechLanguagePicker.shortName(for: identifier))
+            names.append(name(for: identifier))
         }
         guard !names.isEmpty else { return nil }
         return String(localized: "Follows keyboard: \(names.joined(separator: " · "))")
@@ -160,10 +158,11 @@ struct DictationLanguageRow: View {
         return name(for: id)
     }
 
+    /// Every language this row names, as the keyboard names it (`SpeechLanguagePicker.shortNames`).
     private func name(for id: String) -> String {
         if let hinglish = HinglishSettings().name(for: id) { return hinglish }
         if let greeklish = GreeklishSettings().name(for: id) { return greeklish }
-        return SpeechLanguagePicker.shortNames(for: options.map(\.id))[id]
+        return SpeechLanguagePicker.shortNames(for: [id], among: options.map(\.id))[id]
             ?? SpeechLanguagePicker.displayName(for: id)
     }
 }
@@ -200,16 +199,16 @@ struct KeyboardLanguagesRow: View {
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Languages")
-                            .font(.system(size: 15, weight: .regular))
+                            .font(.body)
                             .foregroundStyle(HexTheme.textBase)
                         Text(summary)
-                            .font(.system(size: 12))
+                            .font(.footnote)
                             .foregroundStyle(HexTheme.textMuted)
                             .lineLimit(1)
                     }
                     Spacer(minLength: 8)
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 13, weight: .medium))
+                        .font(.subheadline.weight(.medium))
                         .foregroundStyle(HexTheme.textMuted)
                 }
                 .padding(.horizontal, 16)
@@ -273,7 +272,7 @@ struct KeyboardLanguagesPage: View {
                 } footer: {
                     if chosen.count > 1 {
                         Text("Slide the space bar to switch. Hold it first to move the cursor.")
-                            .font(.system(size: 12))
+                            .font(.footnote)
                             .foregroundStyle(HexTheme.textMuted)
                     }
                 }
@@ -288,7 +287,7 @@ struct KeyboardLanguagesPage: View {
                     LanguageSectionHeader(title: "Layout")
                 } footer: {
                     Text("Accents and autocorrect still follow the language.")
-                        .font(.system(size: 12))
+                        .font(.footnote)
                         .foregroundStyle(HexTheme.textMuted)
                 }
             }
@@ -318,10 +317,10 @@ struct KeyboardLanguagesPage: View {
                     Toggle(isOn: $switchDictation) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Switch dictation too")
-                                .font(.system(size: 15, weight: .regular))
+                                .font(.body)
                                 .foregroundStyle(HexTheme.textBase)
                             Text("Dictate in the keyboard's language")
-                                .font(.system(size: 12))
+                                .font(.footnote)
                                 .foregroundStyle(HexTheme.textMuted)
                         }
                     }
@@ -363,7 +362,7 @@ struct KeyboardLanguagesPage: View {
         let current = language.offered(letterLayouts[language.rawValue].flatMap(KeyboardLetterLayout.init(rawValue:)))
         return HStack(spacing: 12) {
             Text(language.displayName)
-                .font(.system(size: 15, weight: .regular))
+                .font(.body)
                 .foregroundStyle(HexTheme.textBase)
             Spacer(minLength: 8)
             Menu {
@@ -430,15 +429,15 @@ private struct LanguageChoiceRow: View {
         Button(action: action) {
             HStack(spacing: 12) {
                 Image(systemName: isChosen ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 19, weight: .regular))
+                    .font(.title3)
                     .foregroundStyle(isChosen ? HexTheme.success : HexTheme.textFaint)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
-                        .font(.system(size: 15, weight: .regular))
+                        .font(.body)
                         .foregroundStyle(HexTheme.textBase)
                     if let detail {
                         Text(detail)
-                            .font(.system(size: 12))
+                            .font(.footnote)
                             .foregroundStyle(HexTheme.textMuted)
                             .lineLimit(1)
                     }
@@ -461,7 +460,7 @@ private struct LanguageSectionHeader: View {
 
     var body: some View {
         Text(title)
-            .font(.system(size: 13, weight: .medium))
+            .font(.subheadline.weight(.medium))
             .foregroundStyle(HexTheme.textMuted)
             .textCase(nil)
     }
@@ -480,15 +479,16 @@ private struct LanguageRowDivider: View {
 /// A menu's current value with the up-down chevron, as the settings card's other menus show it.
 private struct LanguageMenuValue: View {
     let value: String
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         HStack(spacing: 5) {
             Text(value)
-                .font(.system(size: 15, weight: .regular))
+                .font(.body)
                 .foregroundStyle(HexTheme.textMuted)
-                .lineLimit(1)
+                .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
             Image(systemName: "chevron.up.chevron.down")
-                .font(.system(size: 11, weight: .medium))
+                .font(.caption.weight(.medium))
                 .foregroundStyle(HexTheme.textMuted)
         }
         .padding(.vertical, 6)

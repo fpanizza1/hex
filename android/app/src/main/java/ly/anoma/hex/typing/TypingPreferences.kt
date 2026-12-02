@@ -2,6 +2,9 @@ package ly.anoma.hex.typing
 
 import android.content.Context
 import java.security.MessageDigest
+import ly.anoma.hex.keyboard.HeldDeleteWords
+import ly.anoma.hex.keyboard.HoldDelay
+import ly.anoma.hex.keyboard.KeyClick
 import ly.anoma.hex.keyboard.KeyboardHeight
 import ly.anoma.hex.keyboard.KeyColor
 import ly.anoma.hex.speech.Spoken
@@ -55,10 +58,20 @@ internal class TypingPreferences(context: Context) {
     var emojiSuggestions: Boolean
         get() = prefs.getBoolean(EMOJI_SUGGESTIONS, false)
         set(value) { prefs.edit().putBoolean(EMOJI_SUGGESTIONS, value).apply() }
+    /** Labs › Keyboard › Emoji search: a search bar atop the emoji panel, the keys typing into it. Off by default. */
+    var emojiSearch: Boolean
+        get() = prefs.getBoolean(EMOJI_SEARCH, false)
+        set(value) { prefs.edit().putBoolean(EMOJI_SEARCH, value).apply() }
     /** Labs › Keyboard › Keyboard tools: emoji, paste, settings and undo in the strip, off by default. */
     var keyboardTools: Boolean
         get() = prefs.getBoolean(KEYBOARD_TOOLS, false)
         set(value) { prefs.edit().putBoolean(KEYBOARD_TOOLS, value).apply() }
+    /** Labs › Keyboard › Keyboard tools between words: with Keyboard tools on, the tools take the strip's line after a
+     * sentence ends, and a key at the strip's start swaps next words for them ([ly.anoma.hex.keyboard.KeyboardTools],
+     * #3235). Off by default. */
+    var toolsBetweenWords: Boolean
+        get() = prefs.getBoolean(TOOLS_BETWEEN_WORDS, false)
+        set(value) { prefs.edit().putBoolean(TOOLS_BETWEEN_WORDS, value).apply() }
     /** Labs › Keyboard › Smart quotes: typographic ’ ‘ “ ” for the quote keys, suggestions and
      * dictation, off by default. */
     var smartQuotes: Boolean
@@ -69,6 +82,26 @@ internal class TypingPreferences(context: Context) {
     var swipeDeleteLetters: Boolean
         get() = prefs.getBoolean(SWIPE_DELETE_LETTERS, false)
         set(value) { prefs.edit().putBoolean(SWIPE_DELETE_LETTERS, value).apply() }
+    /** Labs › Keyboard › Delete words when held: a held Delete removes whole words, slowly at first and faster the
+     * longer it is held ([ly.anoma.hex.keyboard.HeldDeleteWords]), as SwiftKey's does (#3007). Off by default. */
+    var deleteWords: Boolean
+        get() = prefs.getBoolean(DELETE_WORDS, false)
+        set(value) { prefs.edit().putBoolean(DELETE_WORDS, value).apply() }
+    /** Labs › Keyboard › Delete words when held › Initial delay: the gap after the first word, in ms (#3032). Kept
+     * while the lab is off. */
+    var deleteWordsDelay: Int
+        get() = HeldDeleteWords.clampDelay(prefs.getInt(DELETE_WORDS_DELAY, HeldDeleteWords.FIRST_GAP))
+        set(value) { prefs.edit().putInt(DELETE_WORDS_DELAY, HeldDeleteWords.clampDelay(value)).apply() }
+    /** Labs › Keyboard › Delete words when held › Acceleration: how much shorter each next gap is, in % (#3032). Kept
+     * while the lab is off. */
+    var deleteWordsSpeedup: Int
+        get() = HeldDeleteWords.clampSpeedup(prefs.getInt(DELETE_WORDS_SPEEDUP, HeldDeleteWords.SPEEDUP))
+        set(value) { prefs.edit().putInt(DELETE_WORDS_SPEEDUP, HeldDeleteWords.clampSpeedup(value)).apply() }
+    /** Labs › Keyboard › Hold space to move the cursor: the space bar held still becomes a trackpad instead of opening the
+     * dictation-language menu, which stays in the Hex menu. Off by default. */
+    var spaceHoldCursor: Boolean
+        get() = prefs.getBoolean(SPACE_HOLD_CURSOR, false)
+        set(value) { prefs.edit().putBoolean(SPACE_HOLD_CURSOR, value).apply() }
     /** Labs › Keyboard › SwiftKey words: the words imported from another keyboard's export ([ImportedWords])
      * join your own words in suggestions. Off by default; the imported list stays on the phone while off. */
     var importedWords: Boolean
@@ -79,16 +112,70 @@ internal class TypingPreferences(context: Context) {
     var marksTakeFixSpace: Boolean
         get() = prefs.getBoolean(MARKS_TAKE_FIX_SPACE, false)
         set(value) { prefs.edit().putBoolean(MARKS_TAKE_FIX_SPACE, value).apply() }
+    /** Labs › Keyboard › Space after punctuation: outside URL fields, a clause mark that takes a pick's space (or, with
+     * Punctuation after autocorrect, a fix's) puts it back after itself ("here", ",", gives "here, "), and a space typed
+     * straight after is swallowed as one after a pick is (#3000). Off by default. */
+    var marksKeepSpace: Boolean
+        get() = prefs.getBoolean(MARKS_KEEP_SPACE, false)
+        set(value) { prefs.edit().putBoolean(MARKS_KEEP_SPACE, value).apply() }
+    /** Labs › Keyboard › Click when a hold opens: with Haptics on, a held key plays a key press's click the moment its
+     * symbols or accents open (#3006). Off by default. */
+    var holdClick: Boolean
+        get() = prefs.getBoolean(HOLD_CLICK, false)
+        set(value) { prefs.edit().putBoolean(HOLD_CLICK, value).apply() }
+    /** Labs › Keyboard › Closing quotes take the space: a " or ” typed while a quote is open in the paragraph takes
+     * the space before it, however it got there (#3001). Off by default. */
+    var closingQuoteTakesSpace: Boolean
+        get() = prefs.getBoolean(CLOSING_QUOTE_TAKES_SPACE, false)
+        set(value) { prefs.edit().putBoolean(CLOSING_QUOTE_TAKES_SPACE, value).apply() }
+    /** Labs › Keyboard › SwiftKey layout: Microsoft SwiftKey's held letter symbols, bottom row (emoji before the
+     * comma), one-row held period with flicks, a held comma that dictates, and its 123 and {&= pages (#3021). Off by
+     * default. */
+    var swiftKeyLayout: Boolean
+        get() = prefs.getBoolean(SWIFTKEY_LAYOUT, false)
+        set(value) { prefs.edit().putBoolean(SWIFTKEY_LAYOUT, value).apply() }
+    /** Labs › Keyboard › Compact German layout: German QWERTZ without the ü, ö and ä keys, which a, o and u hold
+     * first instead (#3039). Off by default. */
+    var compactGerman: Boolean
+        get() = prefs.getBoolean(COMPACT_GERMAN, false)
+        set(value) { prefs.edit().putBoolean(COMPACT_GERMAN, value).apply() }
+    /** Labs › Keyboard › Learn new words: a spelling no dictionary knows that you keep as typed (its chip tapped over a
+     * correction, or the correction undone) joins Android's personal dictionary ([LearnedWords], #3020). Off by default. */
+    var learnWords: Boolean
+        get() = prefs.getBoolean(LEARN_WORDS, false)
+        set(value) { prefs.edit().putBoolean(LEARN_WORDS, value).apply() }
     /** Labs › Keyboard › Adaptive touch: the decoder reads taps with your own key centres once it has learned them
      * ([AdaptiveTouch], kept by [AdaptiveTouchStore]). Off by default. */
     var adaptiveTouch: Boolean
         get() = prefs.getBoolean(ADAPTIVE_TOUCH, false)
         set(value) { prefs.edit().putBoolean(ADAPTIVE_TOUCH, value).apply() }
+    /** Labs › Keyboard › Looser fast taps: a tap that comes quickly after the last key is read with a wider spread
+     * ([FastTaps], #3232). Off by default. */
+    var fastTaps: Boolean
+        get() = prefs.getBoolean(FAST_TAPS, false)
+        set(value) { prefs.edit().putBoolean(FAST_TAPS, value).apply() }
+    /** How much wider Looser fast taps reads the fastest taps, as it tuned itself on this phone (0…0.8). */
+    var fastTapsGain: Double
+        get() = prefs.getFloat(FAST_TAPS_GAIN, FastTaps.START_GAIN.toFloat()).toDouble()
+        set(value) { prefs.edit().putFloat(FAST_TAPS_GAIN, value.toFloat()).apply() }
+    /** Forgets what Looser fast taps tuned: the gain starts again at [FastTaps.START_GAIN], and nothing is kept. */
+    fun forgetFastTapsGain() { prefs.edit().remove(FAST_TAPS_GAIN).apply() }
+    /** Labs › Keyboard › Letters over the space bar as spaces: several taps on the bottom row's lower half over the space
+     * bar in one word, and one ending it, read as the spaces the thumb missed ([SpatialDecoder.decide], #3233). Off by
+     * default. */
+    var letterSpaces: Boolean
+        get() = prefs.getBoolean(LETTER_SPACES, false)
+        set(value) { prefs.edit().putBoolean(LETTER_SPACES, value).apply() }
     /** Labs › Keyboard › Clipboard history: the last texts copied, kept on this phone and offered in the Hex menu
      * ([ly.anoma.hex.keyboard.ClipboardHistory]). Off by default; off, the clipboard is never read for it. */
     var clipboardHistory: Boolean
         get() = prefs.getBoolean(CLIPBOARD_HISTORY, false)
         set(value) { prefs.edit().putBoolean(CLIPBOARD_HISTORY, value).apply() }
+    /** Labs › Keyboard › Offer what I just copied: with Clipboard history and Keyboard tools on, the text copied in the
+     * last 2 minutes shows once as a chip in the tools' place ([ly.anoma.hex.keyboard.JustCopied], #3188). Off by default. */
+    var offerCopied: Boolean
+        get() = prefs.getBoolean(OFFER_COPIED, false)
+        set(value) { prefs.edit().putBoolean(OFFER_COPIED, value).apply() }
     /** Labs › Keyboard › Password manager suggestions: Android's inline autofill suggestions in the
      * strip, off by default. Hex shows the service's own chips and never reads them. */
     var passwordManagerSuggestions: Boolean
@@ -99,15 +186,40 @@ internal class TypingPreferences(context: Context) {
     var hexKeyLeft: Boolean
         get() = prefs.getBoolean(HEX_KEY_LEFT, false)
         set(value) { prefs.edit().putBoolean(HEX_KEY_LEFT, value).apply() }
+    /** Labs › Keyboard › Volume in the Hex menu: a Volume row that opens Android's own volume panel (#2868).
+     * Off by default. */
+    var volumeInMenu: Boolean
+        get() = prefs.getBoolean(VOLUME_IN_MENU, false)
+        set(value) { prefs.edit().putBoolean(VOLUME_IN_MENU, value).apply() }
+    /** Labs › Keyboard › Key click volume: the key click at [keyClickPercent] instead of the phone's own level (#3005).
+     * Off by default. */
+    var keyClickVolume: Boolean
+        get() = prefs.getBoolean(KEY_CLICK_VOLUME, false)
+        set(value) { prefs.edit().putBoolean(KEY_CLICK_VOLUME, value).apply() }
+    /** Labs › Keyboard › Key click volume's slider, [KeyClick.MIN]–[KeyClick.MAX]%; kept while the lab is off. */
+    var keyClickPercent: Int
+        get() = KeyClick.clamp(prefs.getInt(KEY_CLICK_PERCENT, KeyClick.DEFAULT))
+        set(value) { prefs.edit().putInt(KEY_CLICK_PERCENT, KeyClick.clamp(value)).apply() }
+    /** The percent the keys click at, or null for the phone's own level (the lab off). */
+    val clickPercent: Int? get() = if (keyClickVolume) keyClickPercent else null
     /** Labs › Keyboard › Voice-only mode: a "voice" subtype other keyboards switch to for dictation
      * alone, off by default. */
     var voiceOnly: Boolean
         get() = prefs.getBoolean(VOICE_ONLY, false)
         set(value) { prefs.edit().putBoolean(VOICE_ONLY, value).apply() }
+    /** Labs › Keyboard › Voice bar from the Hex menu: the Hex menu's Voice only collapses the keys into a dictation
+     * bar in the same field, and its Show keyboard brings them back (#2869). Off by default. */
+    var voiceBarFromMenu: Boolean
+        get() = prefs.getBoolean(VOICE_BAR_FROM_MENU, false)
+        set(value) { prefs.edit().putBoolean(VOICE_BAR_FROM_MENU, value).apply() }
     /** Settings › Keyboard › Height: Normal until another step is chosen. */
     var height: KeyboardHeight
         get() = KeyboardHeight.of(prefs.getString(HEIGHT, null))
         set(value) { prefs.edit().putString(HEIGHT, value.key).apply() }
+    /** Labs › Keyboard › Hold delay: Default (today's timing) until another step is chosen. */
+    var holdDelay: HoldDelay
+        get() = HoldDelay.of(prefs.getString(HOLD_DELAY, null))
+        set(value) { prefs.edit().putString(HOLD_DELAY, value.key).apply() }
     /** Labs › Keyboard › Key colors: the keys in [keyColor]'s colours, off by default. */
     var keyColors: Boolean
         get() = prefs.getBoolean(KEY_COLORS, false)
@@ -143,11 +255,26 @@ internal class TypingPreferences(context: Context) {
         const val SECOND_LANGUAGE = "secondLanguage"
         const val LOCAL_CURRENCY = "localCurrency"
         const val EMOJI_SUGGESTIONS = "emojiSuggestions"
+        const val EMOJI_SEARCH = "emojiSearch"
         const val KEYBOARD_TOOLS = "keyboardTools"
+        const val TOOLS_BETWEEN_WORDS = "toolsBetweenWords"
         const val SMART_QUOTES = "smartQuotes"
         const val SWIPE_DELETE_LETTERS = "swipeDeleteLetters"
+        const val DELETE_WORDS = "deleteWords"
+        const val DELETE_WORDS_DELAY = "deleteWordsDelay"
+        const val DELETE_WORDS_SPEEDUP = "deleteWordsSpeedup"
+        const val SPACE_HOLD_CURSOR = "spaceHoldCursor"
         const val MARKS_TAKE_FIX_SPACE = "marksTakeFixSpace"
+        const val MARKS_KEEP_SPACE = "marksKeepSpace"
+        const val HOLD_CLICK = "holdClick"
+        const val CLOSING_QUOTE_TAKES_SPACE = "closingQuoteTakesSpace"
+        const val SWIFTKEY_LAYOUT = "swiftKeyLayout"
+        const val COMPACT_GERMAN = "compactGerman"
+        const val LEARN_WORDS = "learnWords"
         const val ADAPTIVE_TOUCH = "adaptiveTouch"
+        const val FAST_TAPS = "fastTaps"
+        const val FAST_TAPS_GAIN = "fastTapsGain"
+        const val LETTER_SPACES = "letterSpaces"
         const val USE_IMPORTED_WORDS = "importedWords"
         /** A counter [ImportedWords] bumps whenever the imported list changes, so the keyboard reads it again. */
         const val IMPORTED_WORDS = "importedWordsRevision"
@@ -155,9 +282,15 @@ internal class TypingPreferences(context: Context) {
         const val IMPORTED_WORDS_COUNT = "importedWordsCount"
         const val PASSWORD_MANAGER_SUGGESTIONS = "passwordManagerSuggestions"
         const val CLIPBOARD_HISTORY = "clipboardHistory"
+        const val OFFER_COPIED = "offerCopied"
         const val VOICE_ONLY = "voiceOnly"
+        const val VOICE_BAR_FROM_MENU = "voiceBarFromMenu"
         const val HEIGHT = "keyboardHeight"
+        const val HOLD_DELAY = "holdDelay"
         const val HEX_KEY_LEFT = "hexKeyLeft"
+        const val VOLUME_IN_MENU = "volumeInMenu"
+        const val KEY_CLICK_VOLUME = "keyClickVolume"
+        const val KEY_CLICK_PERCENT = "keyClickPercent"
         const val KEY_COLORS = "keyColors"
         const val KEY_COLOR = "keyColor"
         const val TEST_KEYBOARD_ON_HOME = "testKeyboardOnHome"

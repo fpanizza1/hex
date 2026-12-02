@@ -65,10 +65,9 @@ by a Rune overlay's compositor on every OS, hand-tuned in HUD Lab.
    in light and dark (see [Verification](#verification)).
 7. **Sizes come from `METRICS`, `MODAL`, and `CAPSULE`; a new number is a
    new token with a name.** Row heights are tokens (`min_h` + `center_y`),
-   never hand-typed vertical padding. Off-scale spacing literals, non-token
-   radii (`>= 3`), ad-hoc `TextStyle::new`, `.mono()`, and private
-   `PADDING`/`MODAL_WIDTH`/`STATS_WIDTH` constants in `src/rune_ui/` are
-   ratcheted by `scripts/code-shape.py` (`scripts/design-token-exceptions.txt`).
+   never hand-typed vertical padding. Avoid off-scale spacing literals,
+   non-token radii (`>= 3`), ad-hoc `TextStyle::new`, `.mono()`, and private
+   `PADDING`/`MODAL_WIDTH`/`STATS_WIDTH` constants in `src/rune_ui/`.
 
 ## Spatial scale (4 pt base)
 
@@ -100,6 +99,7 @@ values and inside kit controls. Two rails per side govern the window: card edge
 | `CAPSULE.row_px` / `text_rail()` | 10 / 16 | Text rail matches `METRICS.row_px` (icon spine 24, label rail 40) |
 | `CAPSULE.{header_h, row_h, row_gap}` | 36 / 44 / 2 | Recording and ready panel vertical rhythm |
 | `CAPSULE.{island_h, banner_h, close, panel_w}` | 40 / 44 / 28 / 252 | Island, banner, ✕ hit box, and panel width |
+| `overlay_dock::GAP` | 8 | Between floating surfaces sharing a screen edge (meeting capsules, Annotate, the HUD) |
 
 ## Concentric radius system
 
@@ -114,15 +114,15 @@ the inner shape is free and takes its component's own token.
 | Push button, select, text field, list row fill, error panel | 6 | `radius.md` | |
 | Card, detail card, window content panel, empty-state badge | 8 | `radius.lg` | Sits 16 inside the panel: free |
 | Modal, picker | 10 | `radius.xl` | Cards sit 16 inside: free, stay 8 |
-| Capsule shell (island, banner, panel, list, popover, toolbar) | 14 | `CAPSULE.radius` | |
+| Capsule shell (island, banner, panel, list, popover, toolbar, the recording pill at rest and open) | 14 | `CAPSULE.radius` | One silhouette: a capsule that opens changes its size, never its corners |
 | Capsule chip, inset 4 | 10 | `radius.xl` | `14 - 4` (compile-time assert) |
 | Capsule row, inset 6 | 8 | `radius.lg` | `14 - 6` (compile-time assert) |
 | Capsule push button, inset 8 | 6 | `radius.md` | `14 - 8` (compile-time assert) |
-| Dot, knob, switch, timer pill | `h / 2` | pill | |
+| Dot, knob, switch | `h / 2` | pill | |
 
 ## Typography by role
 
-Five sizes: 18 (display), 14, 13, 12, 11. Never place two styles of the same
+Six sizes: 22 (headline), 18 (display), 14, 13, 12, 11. Never place two styles of the same
 size beside each other to make hierarchy; step size (13 over 12) or colour.
 Use `p.tabular(...)` (`'tnum' 1`) on any number that changes in place or
 stacks in a column; reserve `ty.mono` for code, paths, and commands only.
@@ -130,7 +130,8 @@ stacks in a column; reserve `ty.mono` for code, paths, and commands only.
 | Role | Helper / Token | Colour |
 |---|---|---|
 | Pane title, modal title, kind detail title | `p.title()` (`ty.body_medium`, 14/500/21) | `text_base` |
-| User-content detail title (meeting name), stat number | `p.display()` (`DISPLAY`, 18/600/24; `p.tabular` for stats) | `text_base` |
+| Document title leading its own full-width column (meeting name) | `ld::card_heading` (`HEADLINE`, 22/600/28, tracking −0.3) | `text_base` |
+| User-content detail title, stat number | `p.display()` (`DISPLAY`, 18/600/24; `p.tabular` for stats) | `text_base` |
 | Document body: transcript, summary | `p.k.ty.body` (14/400/21) | `text_base` |
 | Section label above a card, row value | `p.label()` (`ty.ui_medium` lh 16) | `text_muted` / `text_base` |
 | Heading inside a detail, list title, capsule title/primary row, button | `p.strong()` (`ty.ui_medium`, 13/530/20) | `text_base` |
@@ -150,10 +151,12 @@ stacks in a column; reserve `ty.mono` for code, paths, and commands only.
 | Island (one line) | 40 high; 32 pt chips at inset 4, radius 10; `p.strong()` labels |
 | Banner (offer, reminder, call ended) | 44 high (56 for two lines); 28 pt push buttons at inset 8, gap 8; Primary last |
 | Panel | 252 wide; header 36; 44 pt rows, radius 8, at inset 6, 2 apart; text rail 16 |
-| Row | 16 pt icon, 8 gap; `p.strong()` in `text_base` on `layer_02` for the lead action, `p.row_title()` in `text_muted` for the rest |
-| Title band | `p.strong()` title, `p.tabular(p.meta())` meta 2 below; link hover keeps 8 pt clear below |
+| Row | 16 pt icon, 8 gap; lead action = `p.strong()` in `text_base`, no rest fill; `p.row_title()` in `text_muted` for the rest; every row fills with `hover` only under the pointer |
+| Title band | `p.strong()` title, `p.tabular(p.meta())` meta 2 below; a 14 pt ↗ trails the title at 0.6, whole on hover; link hover keeps 8 pt clear below |
+| Foot link (open recording) | Under the rows, 2 apart, radius 8: "Open in Hex" in `p.row_title()` `text_muted` on the 16 pt rail with the same ↗, 36 high; once the call has words, their last 3 lines in `p.description()` `text_muted`, anchored to the newest, the oldest fading out (`panel/peek.rs`) |
+| Icon slot (call ended, recording automatically) | 36 pt slot at inset 10 holding the 26 pt app icon (radius 6); the slot carries the state: an 8 pt `danger` dot ringed 2 pt in `bg_base` on the icon's bottom-right corner = recording live, a ring round the icon = ending |
 | Timer | `p.clock()`, 8 pt `status_dot` 6 before it |
-| ✕ | 28 pt ghost icon button, `CLOSE_SMALL`, centred on the icon spine (24); destroys only after confirmation |
+| ✕ | 28 pt box, `CLOSE_SMALL` in a `GhostMuted` icon button, centred on the icon spine (24) in panels and banners alike; destroys only after confirmation |
 | Confirmation | `capsule_confirm`: no icon, title + description on the 16 pt rail, equal-width Keep (neutral) and Danger buttons at inset 8, hugs content |
 | Countdown | Ring round the control that will act (✕, Undo, app icon); no drain bars |
 | Hint | `p.meta()` in `success` with a 12 pt check ("Copied") |
@@ -207,8 +210,8 @@ missing capability omits the row instead of imitating it.
 - Keep one direct line per control. Don't add intro paragraphs above cards,
   repeat field labels per row, put state words next to switches, or warn
   "cannot be undone" beside a two-step confirmation.
-- Every translated string (`tr`, `tr_fill`, `tr_named`) needs all five
-  languages in [`desktop/i18n.rs`](../src/desktop/i18n.rs);
+- Every translated string (`tr`, `tr_fill`, `tr_named`) needs every
+  language in [`desktop/i18n.rs`](../src/desktop/i18n.rs);
   `every_translated_string_has_every_language` scans each UI source.
   Developer-only panes (Activity, HUD Lab) stay English.
 - Exception: native macOS menus (`macos_rune/status_item.rs` and the app menu in
@@ -218,7 +221,7 @@ missing capability omits the row instead of imitating it.
 ## Verification
 
 ```sh
-# Headless renders of named fixture scenes (`SCENES` in src/rune_ui.rs):
+# Headless renders of named fixture scenes (`SCENES` in src/rune_ui/scenes.rs):
 cargo run -- app -- --list-scenes
 cargo run -- app -- --snap /tmp/hex-modes.png --scene modes
 cargo run -- app -- --snap /tmp/hex-modes-light.png --scene modes --theme light
