@@ -61,8 +61,10 @@ internal object Diagnostics {
     private const val RUNS = 2
 
     /** A way to run the clip: [threads] threads, [pool] of them kept ready with the model (0: new ones per graph) on
-     * the cores [mask] names (0: any core), or with Faster English dictation's model ([english]). */
-    private class Mode(val label: String, val threads: Int, val pool: Int, val mask: Long = 0, val english: Boolean = false)
+     * the cores [mask] names (0: any core), with Parakeet's model ([english]), or with 14-language dictation's
+     * ([cohere]). */
+    private class Mode(val label: String, val threads: Int, val pool: Int, val mask: Long = 0, val english: Boolean = false,
+                       val cohere: Boolean = false)
 
     /** Each way to keep the threads, named by what it does so reports from different builds read the same: ggml's
      * default of new threads for every graph, a kept pool on any core, the same pool on the fast cores (only where Hex
@@ -78,8 +80,10 @@ internal object Diagnostics {
             Mode(label(KEPT_ANY, dictation == 0L), threads, threads),
             Mode(label(KEPT_FAST, dictation > 0), threads, threads, SpeechModel.poolMask).takeIf { SpeechModel.poolMask != 0L },
             Mode(KEPT_SIX, 6, 6, SpeechModel.poolMask).takeIf { fastCores(capacities) >= 6 },
-            // Labs › Faster English dictation's model, once it is downloaded, whether or not its switch is on.
-            Mode(FASTER_MODE, threads, 0, english = true).takeIf { ModelStore.english.installed(c) != null })
+            // Labs › Parakeet's model, once it is downloaded, whether or not its switch is on.
+            Mode(FASTER_MODE, threads, 0, english = true).takeIf { ModelStore.english.installed(c) != null },
+            // Labs › 14-language dictation's model, once it is downloaded, whether or not its switch is on.
+            Mode(COHERE_MODE, threads, 0, cohere = true).takeIf { ModelStore.cohere.installed(c) != null })
     }
 
     sealed interface Speed {
@@ -185,11 +189,12 @@ internal object Diagnostics {
             val sampler = CoreSampler(THREAD, cores(), parseCpuList(before.allowed)).also { it.start() }
             // Negative jobs: no dictation's ✕ (MicCapture counts up from 1) can stop this decode.
             val measured = if (mode.english) SpeechModel.measureEnglish(c, pcm, -(++jobs))
+                else if (mode.cohere) SpeechModel.measureCohere(c, pcm, -(++jobs))
                 else SpeechModel.measure(c, pcm, mode.threads, mode.pool, mode.mask, -(++jobs))
             val (cores, clocks) = sampler.stop()
             if (measured == null) { into.value = Speed.Failed; return }
             runs += Run(mode.label, number, measured.downloaded, measured.wallMs, measured.cpuMs, measured.timings, measured.text,
-                before, sched(), cores, clocks, if (mode.english) SpeechModel.threads else 0)
+                before, sched(), cores, clocks, if (mode.english || mode.cohere) SpeechModel.threads else 0)
         }
         into.value = Speed.Done(runs, pcm.size / 16_000.0)
     }
@@ -211,6 +216,8 @@ internal object Diagnostics {
                 (if (ModelStore.small.installed(c) != null) "installed" else "not installed") +
                 "; dictation threads: ${SpeechModel.threads} ${runCatching { poolWords(SpeechModel.dictationCores()) }.getOrDefault("not known")}",
             parakeetLine(SpeechPreferences(c).fastEnglish, ModelStore.english.installed(c) != null,
+                engineFor(SpeechPreferences(c).options(null))),
+            cohereLine(SpeechPreferences(c).cohereNano, ModelStore.cohere.installed(c) != null,
                 engineFor(SpeechPreferences(c).options(null))),
         ) + SpeechPreferences(c).let { s ->
             modelChoiceLines(s.pickModel, s.fastEnglishOffByHand, s.fastEnglish, ModelChoiceStore(c).state, ModelChoiceStore.decodeScale())
@@ -440,14 +447,31 @@ internal fun clusterSummary(cores: List<Core>): String =
 internal fun cgroupSummary(text: String) = text.lines().map { it.trim() }.filter { it.isNotEmpty() }
     .joinToString(" ") { it.replace(Regex("(uid|pid)_\\d+"), "$1_*") }
 
-/** The speed test's mode with Faster English dictation's model. */
+/** The speed test's mode with Parakeet's model. */
 internal const val FASTER_MODE = "Parakeet"
 
-/** Labs › Parakeet in the report: the switch, its download, and what the dictation language now uses, Parakeet or
- * standard. */
+/** The speed test's mode with 14-language dictation's model. */
+internal const val COHERE_MODE = "14-language dictation"
+
+/** Labs › Parakeet in the report: the switch, its download, and what the dictation language now uses, Parakeet,
+ * 14-language dictation, or standard. */
 internal fun parakeetLine(on: Boolean, downloaded: Boolean, engine: Engine) =
     "Parakeet: ${if (on) "on" else "off"}, ${if (downloaded) "downloaded" else "not downloaded"}; " +
-        "this language now uses ${if (engine == Engine.English && downloaded) "Parakeet" else "standard dictation"}"
+        "this language now uses ${when {
+            engine == Engine.Cohere -> COHERE_MODE
+            engine == Engine.English && downloaded -> "Parakeet"
+            else -> "standard dictation"
+        }}"
+
+/** Labs › 14-language dictation in the report: the switch, its download, and what the dictation language now
+ * uses, 14-language dictation, Parakeet, or standard. */
+internal fun cohereLine(on: Boolean, downloaded: Boolean, engine: Engine) =
+    "14-language dictation: ${if (on) "on" else "off"}, ${if (downloaded) "downloaded" else "not downloaded"}; " +
+        "this language now uses ${when {
+            engine == Engine.Cohere && downloaded -> COHERE_MODE
+            engine == Engine.English -> "Parakeet"
+            else -> "standard dictation"
+        }}"
 
 /** The speed test's rows, the same words in every build from 2412 on. */
 internal const val NEW_THREADS = "new threads every graph"
@@ -568,6 +592,11 @@ internal fun ranOn(ran: RanOn) = when (ran) {
     RanOn.LowMemory -> "standard dictation, as the phone was low on memory for Parakeet"
     RanOn.LoadFailed -> "standard dictation, as Parakeet's model didn't load"
     RanOn.FasterFailed -> "standard dictation, after Parakeet failed (its try is in the decode's time)"
+    RanOn.Cohere -> COHERE_MODE
+    RanOn.CohereNoFile -> "standard dictation, as the 14-language dictation file is missing or failed its check"
+    RanOn.CohereLowMemory -> "standard dictation, as the phone was low on memory for 14-language dictation"
+    RanOn.CohereLoadFailed -> "standard dictation, as the 14-language dictation model didn't load"
+    RanOn.CohereFailed -> "standard dictation, after 14-language dictation failed (its try is in the decode's time)"
 }
 
 /** The last real dictation's durations (MicCapture's [DictationTimes]), or that there was none since Hex started. */
@@ -654,9 +683,11 @@ internal fun report(facts: List<String>?, app: Diagnostics.Speed, keyboard: Diag
                 val shared = all.first().filter { (name, value) -> all.all { it[name] == value } }
                 if (shared.isNotEmpty()) append("  same for every run: ").append(schedLine(shared)).append('\n')
                 speed.runs.forEach { append("  ").append(runLines(it, shared.keys)).append('\n') }
-                // Each model's text once: the faster model's punctuation needn't match today's.
-                val (standard, faster) = speed.runs.partition { it.mode != FASTER_MODE }
-                for ((label, runs) in listOf("text" to standard, "$FASTER_MODE text" to faster)) {
+                // Each model's text once: the faster models' punctuation needn't match today's.
+                val standard = speed.runs.filter { it.mode != FASTER_MODE && it.mode != COHERE_MODE }
+                val faster = speed.runs.filter { it.mode == FASTER_MODE }
+                val cohere = speed.runs.filter { it.mode == COHERE_MODE }
+                for ((label, runs) in listOf("text" to standard, "$FASTER_MODE text" to faster, "$COHERE_MODE text" to cohere)) {
                     if (runs.isEmpty()) continue
                     append("  ").append(label).append(": ").append(runs.first().text)
                     append(if (runs.all { it.text == runs.first().text }) " (every run)\n" else " (runs differ)\n")

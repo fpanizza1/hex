@@ -1,6 +1,7 @@
-transcribe.cpp (https://github.com/anomalyco/transcribe.cpp, commit 60bed89dab84f7c1fddc3a17ad7fa8a27ddfba19), by the
-transcribe.cpp authors. Hex for Android builds it into libhexenglish.so for Faster English dictation (Labs), with two
-changes: ggml's crash backtrace stays in process, and only the Parakeet model family is registered.
+transcribe.cpp (https://github.com/anomalyco/transcribe.cpp, commit 5c01a045f55ba0068b61f1a82a2628aa7bf8919f), by the
+transcribe.cpp authors. Hex for Android builds it into libhexenglish.so for 14-language dictation (Labs), with two
+changes: ggml's crash backtrace stays in process, and only the Parakeet and Cohere Transcribe 2 model families
+are registered.
 
 MIT License
 

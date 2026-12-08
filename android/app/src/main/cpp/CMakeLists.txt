@@ -42,20 +42,20 @@ target_link_options(hexspeech PRIVATE -Wl,--gc-sections -Wl,--exclude-libs,ALL)
 add_custom_command(TARGET hexspeech POST_BUILD VERBATIM
     COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM} -DLIB=$<TARGET_FILE:hexspeech> -P ${CMAKE_CURRENT_LIST_DIR}/check-imports.cmake)
 
-# Faster English dictation (Labs): transcribe.cpp at the commit desktop Hex pins, in a library of its own,
-# libhexenglish.so, loaded only when that switch is on. It vendors its own ggml, which builds whisper.cpp's targets'
-# names, so it is a separate CMake build. The same patch keeps ggml_abort in process, and a second one leaves only
-# Parakeet in transcribe.cpp's model registry, so the linker drops the other families. Either failing to apply fails
-# the build.
+# Labs dictation models through transcribe.cpp 0.6.0, in a library of its own, libhexenglish.so, loaded only when
+# 14-language dictation is on (Faster English dictation is sherpa-onnx's, in Parakeet.kt). It vendors its own ggml,
+# which builds whisper.cpp's targets' names, so it is a separate CMake build. The same patch keeps ggml_abort in
+# process, and a second one leaves only Parakeet and Cohere Transcribe 2 in transcribe.cpp's model registry, so the
+# linker drops the other families. Either failing to apply fails the build.
 include(ExternalProject)
 set(HEXENGLISH_FLAGS "-fvisibility=hidden -ffunction-sections -fdata-sections")
 ExternalProject_Add(transcribe_cpp
-    URL https://codeload.github.com/anomalyco/transcribe.cpp/tar.gz/60bed89dab84f7c1fddc3a17ad7fa8a27ddfba19
-    URL_HASH SHA256=45dbe23f9d061ba9182ff93770c61fa608cd53c8f3b6503c4efca1c9fd1045f6
+    URL https://codeload.github.com/anomalyco/transcribe.cpp/tar.gz/5c01a045f55ba0068b61f1a82a2628aa7bf8919f
+    URL_HASH SHA256=911004bff25115288278e336c072498d53fc09841a85b2a1e02545fd85eb8bda
     TLS_VERIFY ON
     DOWNLOAD_EXTRACT_TIMESTAMP ON
     PATCH_COMMAND ${PATCH_EXECUTABLE} -p1 -N -t -F0 -i ${CMAKE_CURRENT_LIST_DIR}/ggml-no-debugger.patch
-        COMMAND ${PATCH_EXECUTABLE} -p1 -N -t -F0 -i ${CMAKE_CURRENT_LIST_DIR}/transcribe-parakeet-only.patch
+        COMMAND ${PATCH_EXECUTABLE} -p1 -N -t -F0 -i ${CMAKE_CURRENT_LIST_DIR}/transcribe-two-families.patch
     CMAKE_ARGS -DCMAKE_TOOLCHAIN_FILE=${CMAKE_TOOLCHAIN_FILE} -DANDROID_ABI=${ANDROID_ABI}
         -DANDROID_PLATFORM=${ANDROID_PLATFORM} -DANDROID_STL=${ANDROID_STL}
         -DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=${ANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES}

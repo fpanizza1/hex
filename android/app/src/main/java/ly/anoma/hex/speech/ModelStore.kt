@@ -47,13 +47,20 @@ internal interface ModelDownload {
     fun startsNow(mobileDataChosen: Boolean, unmetered: Boolean?): Boolean
 }
 
-internal class ModelStore private constructor(private val name: String, private val size: Long, private val hash: String,
-                                              private val url: String, private val extension: String,
+internal class ModelStore private constructor(private val name: String, internal val size: Long, internal val hash: String,
+                                              internal val url: String, private val extension: String,
                                               internal val wifiFirst: Boolean = false) : ModelDownload {
     companion object {
         /** Whisper small, the default speech model. */
         val small = ModelStore("whisper-small", 190085487L, "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb",
             "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small-q5_1.bin", "bin",
+            wifiFirst = true)
+        /** Labs › 14-language dictation: Cohere Transcribe 2 Nano in handy-computer's Q8_0 GGUF conversion
+         * (Apache-2.0), at a fixed revision. One file, through this store like [small]. */
+        val cohere = ModelStore("cohere-transcribe-2.0-nano-q8", 527797280L,
+            "2afb16bce03e75f2c25aefc3dbc0eaba8734a98a6ddb3bba50147d6b6fcbcd89",
+            "https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf/resolve/" +
+                "e964315c3683c5c767418452ccce0819f455ac11/cohere-transcribe-2.0-nano-Q8_0.gguf", "gguf",
             wifiFirst = true)
         /** Labs › Parakeet: NVIDIA's Parakeet TDT 0.6B v3 (CC BY 4.0) in k2-fsa's int8 ONNX conversion, the files
          * Android's benchmark measured, at a fixed revision. Four files, so a [PinnedModel]. */

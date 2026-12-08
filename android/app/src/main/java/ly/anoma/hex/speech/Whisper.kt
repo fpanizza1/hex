@@ -31,7 +31,7 @@ internal interface Recognizer {
     fun timed(times: DictationTimes, options: SpeechOptions) {}
 }
 
-/** Shown when a shortage of memory sent an English dictation to today's model; at most once a day. */
+/** Shown when a shortage of memory sent a dictation routed to a faster model to today's model; at most once a day. */
 internal const val LOW_MEMORY_NOTE = "Low on memory: used standard dictation."
 
 internal class LocalSpeech(private val app: Context) : Recognizer {
@@ -55,9 +55,10 @@ internal class LocalSpeech(private val app: Context) : Recognizer {
 }
 
 /** The one speech model in Hex's process, shared by the keyboard and Home. It loads when a dictation
- * starts (the downloaded model, else the bundled one, or Labs › Faster English dictation's for English),
- * stays loaded between dictations and is freed after [KEEP_MS] without one, or when Android asks for
- * memory. Nothing runs while it waits. Loading one model frees the other. */
+ * starts (the downloaded model, else the bundled one, Labs › Parakeet's for its languages, or Labs ›
+ * 14-language dictation's ahead of it in its languages), stays loaded between dictations and is freed after
+ * [KEEP_MS] without one, or when Android asks for memory. Nothing runs while it waits. Loading one model
+ * frees the others. */
 internal object SpeechModel {
     private const val KEEP_MS = 120_000L
     private val timer = Executors.newSingleThreadScheduledExecutor { Thread(it, "Hex speech model").apply { isDaemon = true } }
@@ -67,8 +68,10 @@ internal object SpeechModel {
     private var loaded: String? = null
     /** Parakeet's recognizer, while it is the model loaded. */
     private var recognizer: OfflineRecognizer? = null
-    /** Android's available memory below which a Parakeet dictation keeps today's model, when that is the one loaded,
-     * rather than load another: loading is what gets the keyboard's process killed. */
+    /** 14-language dictation's session handle, while it is the model loaded (CohereNano holds the session). */
+    private var cohereSession = 0L
+    /** Android's available memory below which a dictation routed to a faster model keeps today's model, when that
+     * is the one loaded, rather than load another: loading is what gets the keyboard's process killed. */
     private const val SHORT_OF_MEMORY = 300_000_000L
 
     /** Debug builds only: core ratings that stand in for the kernel's, so an emulator (which rates none) can take the
@@ -111,7 +114,12 @@ internal object SpeechModel {
 
     @Synchronized fun prepare(app: Context, engine: Engine): Boolean {
         val before = opened
-        if (engine == Engine.Standard || openFaster(app) != null) { load(app); ensurePool() }
+        val ready = when (engine) {
+            Engine.Standard -> false
+            Engine.English -> openFaster(app) == null
+            Engine.Cohere -> openCohere(app) == null
+        }
+        if (!ready) { load(app); ensurePool() }
         keep()
         return opened != before
     }
@@ -138,8 +146,13 @@ internal object SpeechModel {
     @Synchronized fun decode(app: Context, pcm: ShortArray, count: Int, options: SpeechOptions, job: Long): Decoded {
         val before = opened
         decodeAt = 0L; decodeCpu = -1L; whisperRan = false
-        val decoded = transcribe(engineFor(options), pcm, count, { abandoned == job },
-            english = { audio, n -> openFaster(app) ?: decodeFaster(app, audio, n) },
+        val engine = engineFor(options)
+        val decoded = transcribe(engine, pcm, count, { abandoned == job },
+            english = { audio, n -> when (engine) {
+                Engine.Cohere -> openCohere(app) ?: decodeCohere(audio, n, options.spoken.code, job)
+                Engine.English -> openFaster(app) ?: decodeFaster(app, audio, n)
+                Engine.Standard -> EnglishResult.Failed
+            } },
             standard = { audio, n -> decodeStandard(app, audio, n, options.languages.joinToString(",") { it.code }, options.translate,
                 whisperPrompt(options.recognitionHints), job) })
         val ended = System.nanoTime()
@@ -171,6 +184,20 @@ internal object SpeechModel {
             }
         } catch (e: Exception) {
             Log.w("HexSpeech", "parakeet decode failed: ${e.javaClass.simpleName}")
+            EnglishResult.Failed
+        }
+    }
+
+    /** 14-language dictation on [pcm] in [language]: its text trimmed, or a failure today's model then retries
+     * the same audio on (an empty result counts as one, as Parakeet's does). No custom words: the model takes
+     * no vocabulary. */
+    private fun decodeCohere(pcm: ShortArray, count: Int, language: String, job: Long): EnglishResult {
+        decodeStarts()
+        if (cohereSession == 0L) return EnglishResult.Failed
+        return try {
+            CohereNano.decodeText(pcm, count, language, job)?.let(EnglishResult::Text) ?: EnglishResult.Failed
+        } catch (e: Throwable) {
+            Log.w("HexSpeech", "cohere decode failed: ${e.javaClass.simpleName}")
             EnglishResult.Failed
         }
     }
@@ -230,12 +257,25 @@ internal object SpeechModel {
         keep()
         return (result as? EnglishResult.Text)?.let { Measured(true, wall, processor, LongArray(0), it.text) }
     }
+    /** Labs › Diagnostics' speed test with 14-language dictation's model, as a dictation routed to it runs it
+     * (its own thread count, in English); null when that model isn't downloaded or failed. Opening it frees the
+     * other models, as a dictation would; the timing starts once it is open. */
+    @Synchronized fun measureCohere(app: Context, pcm: ShortArray, job: Long): Measured? {
+        if (ModelStore.cohere.installed(app) == null || openCohere(app) != null) return null
+        val cpu = android.os.Process.getElapsedCpuTime()
+        val started = System.nanoTime()
+        val result = decodeCohere(pcm, pcm.size, "en", job)
+        val wall = (System.nanoTime() - started) / 1_000_000
+        val processor = android.os.Process.getElapsedCpuTime() - cpu
+        keep()
+        return (result as? EnglishResult.Text)?.let { Measured(true, wall, processor, LongArray(0), it.text) }
+    }
     /** [wallMs] and [cpuMs] (the whole process's processor time) cover the decode alone. */
     class Measured(val downloaded: Boolean, val wallMs: Long, val cpuMs: Long, val timings: LongArray, val text: String)
 
-    /** Ends [job]'s decode at whisper.cpp's next check (after an encoder pass or a token). Not under the lock,
-     * which that decode holds. */
-    fun abort(job: Long) { abandoned = job; Whisper.abort(job) }
+    /** Ends [job]'s decode at its model's next check (after an encoder pass or a token). Not under the lock,
+     * which that decode holds. 14-language dictation's library is only touched once it has been loaded. */
+    fun abort(job: Long) { abandoned = job; Whisper.abort(job); CohereNano.stop(job) }
 
     /** Frees the model off the caller's thread (it may wait for a dictation in progress). */
     fun releaseSoon() { timer.execute(::release) }
@@ -264,19 +304,34 @@ internal object SpeechModel {
 
     private fun unload() { if (handle != 0L) Whisper.free(handle); handle = 0L; loaded = null }
 
-    /** Opens Parakeet's model, freeing today's; null when it is ready, else why it can't run. Missing files go
-     * unused, silently; a load that fails is not retried until they change. */
+    /** Opens Parakeet's model, freeing today's and 14-language dictation's; null when it is ready, else why it
+     * can't run. Missing files go unused, silently; a load that fails is not retried until they change. */
     private fun openFaster(app: Context): EnglishResult.Unavailable? {
         if (recognizer != null) return null
         if (ModelStore.english.installed(app) == null) return EnglishResult.Unavailable(Unready.NoFile)
         if (handle != 0L && shortOfMemory(app)) return EnglishResult.Unavailable(Unready.LowMemory)
-        unload()
+        unload(); freeFaster()
         recognizer = Parakeet.load(app, threads)
         opened++
         return if (recognizer != null) null else EnglishResult.Unavailable(Unready.LoadFailed)
     }
 
-    private fun freeFaster() { Parakeet.unload(); recognizer = null }
+    /** Opens 14-language dictation's model, freeing today's and Parakeet's; null when it is ready, else why it
+     * can't run. Its file is hashed once per process ([ModelStore.cohere] verified): one that is missing or
+     * fails goes unused, silently. A load that ran out of memory says so, rather than a plain load failure. */
+    private fun openCohere(app: Context): EnglishResult.Unavailable? {
+        if (cohereSession != 0L) return null
+        ModelStore.cohere.verified(app) ?: return EnglishResult.Unavailable(Unready.NoFile)
+        if (handle != 0L && shortOfMemory(app)) return EnglishResult.Unavailable(Unready.LowMemory)
+        unload(); freeFaster()
+        cohereSession = CohereNano.loadModel(app, threads)
+        opened++
+        return if (cohereSession != 0L) null
+            else EnglishResult.Unavailable(if (CohereNano.lastLoadOutOfMemory) Unready.LowMemory else Unready.LoadFailed)
+    }
+
+    /** Frees both faster models, whichever is loaded. */
+    private fun freeFaster() { Parakeet.unload(); recognizer = null; CohereNano.unload(); cohereSession = 0L }
 
     private fun shortOfMemory(app: Context): Boolean {
         // Debug builds only: "adb shell setprop log.tag.HexLowMemory DEBUG" acts out a shortage, to see the fallback.

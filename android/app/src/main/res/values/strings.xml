@@ -178,6 +178,19 @@
     <!-- On mobile data or a metered Wi-Fi, as model_waiting_wifi: the download waits for Wi-Fi unless the person taps
          model_use_mobile_data, whether a tap or Labs › Pick the English model for this phone asked for it. -->
     <string name="fast_english_waiting_wifi">%1$d MB. Starts by itself on Wi-Fi.</string>
+    <!-- Labs › Dictation › 14-language dictation. Never name a speech engine or model in these. %1$d: the
+         download's size in MB (ModelStore.cohere). -->
+    <string name="fourteen_language">14-language dictation</string>
+    <string name="fourteen_language_model">14-language speech model</string>
+    <string name="fourteen_language_detail">Dictation in 14 languages, after a one-time %1$d MB download. Translate uses Whisper.</string>
+    <string name="fourteen_language_download">Download %1$d MB</string>
+    <string name="fourteen_language_loading">Downloading · %1$d%%</string>
+    <string name="fourteen_language_ready">Downloaded · runs on this phone, even offline</string>
+    <string name="fourteen_language_delete">Delete download</string>
+    <string name="fourteen_language_stopped">Download stopped</string>
+    <string name="fourteen_language_no_connection">No connection</string>
+    <string name="fourteen_language_no_space">Not enough storage</string>
+    <string name="fourteen_language_waiting_wifi">%1$d MB. Starts by itself on Wi-Fi.</string>
     <!-- Dictation › Speech model, when Labs › Pick the English model for this phone chose faster English dictation: what is
          true now. Proposals for Ryan's wording. -->
     <string name="fast_english_chosen">English uses faster dictation, chosen for this phone.</string>

@@ -47,7 +47,8 @@ internal object ModelChoice {
     fun sample(times: DictationTimes, options: SpeechOptions, scale: Double = 1.0): ChoiceSample? {
         if (options.fastEnglish || times.ran != RanOn.Standard || times.insertedMs == null) return null
         val retried = times.timings?.let { it.size >= 10 && it[8] > 0 } ?: false
-        return ChoiceSample(engineFor(options.copy(fastEnglish = true)) == Engine.English, times.keptMs,
+        // As if faster English dictation were on, 14-language dictation aside: whether Parakeet would take it.
+        return ChoiceSample(engineFor(options.copy(fastEnglish = true, cohereNano = false)) == Engine.English, times.keptMs,
             ((times.decodeEndedMs - times.decodeStartedMs) * scale).toLong(), times.model, retried)
     }
 

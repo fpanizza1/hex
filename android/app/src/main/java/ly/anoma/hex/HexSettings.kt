@@ -168,6 +168,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
     var vocabularyDraft by remember(imports) { mutableStateOf(speech.vocabularyTerms.joinToString("\n")) }
     val signature = remember(revision) { speech.signature }
     val fastEnglish = remember(revision) { speech.fastEnglish }
+    val cohereNano = remember(revision) { speech.cohereNano }
     val pickModel = remember(revision) { speech.pickModel }
     // Labs › Pick the English model for this phone chose faster English dictation, and nobody turned it off since.
     val chosenForPhone = remember(revision) { pickModel && !speech.fastEnglishOffByHand && ModelChoiceStore(context).state.decided }
@@ -179,6 +180,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
     val storedFixes = remember(revision) { fixStore.hasRecords() }
     var forgetting by remember { mutableStateOf(false) }
     val english = ModelStore.english.state.collectAsState().value
+    val cohereState = ModelStore.cohere.state.collectAsState().value
     var signatureDraft by remember { mutableStateOf(speech.signatureText) }
     val emojiSuggestions = remember(revision) { typing.emojiSuggestions }
     val emojiSearch = remember(revision) { typing.emojiSearch }
@@ -509,6 +511,40 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                                             action = {
                                                 ModelStore.english.delete(context); speech.fastEnglish = false
                                                 speech.fastEnglishOffByHand = ModelChoice.offByHandWhenFasterEnglishTurned(false, speech.fastEnglishOffByHand)
+                                            })
+                                    }
+                                }
+                                Rule()
+                                // Labs › 14-language dictation: ahead of Parakeet in its languages (SpeechRouting).
+                                // Off stops a download under way and drops its partial file; a finished model
+                                // stays until Delete download.
+                                Toggle(stringResource(R.string.fourteen_language),
+                                    stringResource(R.string.fourteen_language_detail, ModelStore.cohere.megabytes),
+                                    cohereNano, noteLines = Int.MAX_VALUE) {
+                                    speech.cohereNano = it
+                                    if (!it && cohereState != ModelStore.State.Ready) ModelStore.cohere.delete(context)
+                                }
+                                // Its file stays listed once it is on the phone, so Delete download is reachable with the switch off.
+                                if (cohereNano || cohereState == ModelStore.State.Ready) {
+                                    Rule()
+                                    val cohereSize = ModelStore.cohere.megabytes
+                                    when (cohereState) {
+                                        ModelStore.State.Available -> Entry(stringResource(R.string.fourteen_language_download, cohereSize), value = "",
+                                            action = { ModelStore.cohere.download(context) })
+                                        ModelStore.State.WaitingForWifi -> Entry(stringResource(R.string.fourteen_language_waiting_wifi, cohereSize),
+                                            value = stringResource(R.string.model_use_mobile_data),
+                                            action = { ModelStore.cohere.useMobileData(context) }, titleLines = 2)
+                                        is ModelStore.State.Loading -> Entry(stringResource(R.string.fourteen_language_loading, cohereState.percent))
+                                        is ModelStore.State.Retry -> Entry(stringResource(when (cohereState.problem) {
+                                            ModelStore.Problem.Connection -> R.string.fourteen_language_no_connection
+                                            ModelStore.Problem.Space -> R.string.fourteen_language_no_space
+                                            ModelStore.Problem.Server -> R.string.fourteen_language_stopped
+                                        }), value = stringResource(R.string.model_try_again), action = { ModelStore.cohere.download(context) })
+                                        ModelStore.State.Ready -> Entry(stringResource(R.string.fourteen_language_ready),
+                                            note = stringResource(R.string.fourteen_language_model),
+                                            value = stringResource(R.string.fourteen_language_delete),
+                                            action = {
+                                                ModelStore.cohere.delete(context); speech.cohereNano = false
                                             })
                                     }
                                 }

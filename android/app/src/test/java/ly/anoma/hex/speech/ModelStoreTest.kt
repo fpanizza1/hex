@@ -39,6 +39,18 @@ class ModelStoreTest {
         store.deleteIn(dir)
     }
 
+    @Test fun theFourteenLanguageModelIsThePinnedNanoFile() {
+        val cohere = ModelStore.cohere
+        assertEquals(527797280L, cohere.size)
+        assertEquals("2afb16bce03e75f2c25aefc3dbc0eaba8734a98a6ddb3bba50147d6b6fcbcd89", cohere.hash)
+        assertEquals("https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf/resolve/" +
+            "e964315c3683c5c767418452ccce0819f455ac11/cohere-transcribe-2.0-nano-Q8_0.gguf", cohere.url)
+        assertEquals("cohere-transcribe-2.0-nano-q8-2afb16bce03e75f2c25aefc3dbc0eaba8734a98a6ddb3bba50147d6b6fcbcd89.gguf",
+            cohere.fileName)
+        assertEquals(528, cohere.megabytes)
+        assertTrue(cohere.wifiFirst)
+    }
+
     @Test fun aStoppedTransferWithNothingAfterItClearsWhatItWroteLast() {
         val dir = createTempDirectory().toFile()
         val part = part(dir)
