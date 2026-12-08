@@ -225,6 +225,22 @@ internal class SpeechPreferences(private val context: Context) {
     var cohereNano: Boolean
         get() = prefs.getBoolean("cohereNano", false)
         set(value) { prefs.edit().putBoolean("cohereNano", value).apply() }
+    /** Dictation › Speech model. Its rows write [fastEnglish] and [cohereNano], so a phone that had either Labs switch
+     * on keeps that model, and a model picked by hand ends Labs › Pick the English model for this phone: the picker
+     * stays the person's choice. */
+    var dictationModel: DictationModel
+        get() = when {
+            cohereNano -> DictationModel.Cohere
+            fastEnglish -> DictationModel.Parakeet
+            else -> DictationModel.Whisper
+        }
+        set(value) {
+            cohereNano = value == DictationModel.Cohere
+            fastEnglish = value == DictationModel.Parakeet
+            // Off by hand for anything but Parakeet, so the phone picker never turns it back on behind the choice.
+            fastEnglishOffByHand = value != DictationModel.Parakeet
+            if (pickModel) pickModel = false
+        }
     // Faster English dictation turned off by hand (its switch or Delete download): Labs › Pick the English model for this
     // phone never turns it on again. Kept when that lab goes off.
     var fastEnglishOffByHand: Boolean

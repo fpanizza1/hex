@@ -59,6 +59,22 @@
     <string name="model_use_mobile_data">Use mobile data</string>
     <string name="model_download">Download</string>
     <string name="model_try_again">Try again</string>
+    <!-- Dictation › Speech model's picker: a row per model, then its download or Delete download. Naming the models
+         is the point here. %1$d: the download's size in MB. -->
+    <string name="model_whisper">Whisper</string>
+    <string name="model_whisper_detail">Every language · %1$d MB</string>
+    <string name="model_parakeet">Parakeet</string>
+    <string name="model_parakeet_detail">Fast · 25 European languages · %1$d MB</string>
+    <string name="model_cohere">Cohere Transcribe 2 Nano</string>
+    <string name="model_cohere_detail">14 languages · %1$d MB</string>
+    <string name="model_size_download">Download %1$d MB</string>
+    <string name="model_size_loading">Downloading · %1$d%%</string>
+    <string name="model_size_waiting_wifi">%1$d MB. Starts by itself on Wi-Fi.</string>
+    <string name="model_on_phone">Downloaded · runs on this phone, even offline</string>
+    <string name="model_delete_download">Delete download</string>
+    <string name="model_download_stopped">Download stopped</string>
+    <string name="model_download_no_connection">No connection</string>
+    <string name="model_download_no_space">Not enough storage</string>
 
     <!-- Home -->
     <string name="home_ready">Ready</string>

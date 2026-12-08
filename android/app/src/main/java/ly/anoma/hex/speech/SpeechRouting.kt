@@ -4,6 +4,11 @@ package ly.anoma.hex.speech
  * Labs › 14-language dictation's ([Cohere]). */
 internal enum class Engine { Standard, English, Cohere }
 
+/** The dictation model the person picked in Dictation › Speech model. Its two earlier Labs switches are what the
+ * picker writes: Cohere first, then Parakeet, else today's Whisper. Translate, and a language the chosen model does
+ * not take, still run on Whisper. */
+internal enum class DictationModel { Whisper, Parakeet, Cohere }
+
 /** Which model a dictation runs on, decided from the options captured when the dictation started, so changing
  * the language before it finishes doesn't move it. 14-language dictation wins in its 14 languages
  * ([CohereNano.languages]) when its switch is on; Parakeet takes the 25 European languages

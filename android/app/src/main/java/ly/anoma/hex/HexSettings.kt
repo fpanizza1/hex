@@ -109,13 +109,6 @@ internal val HoldDelay.label get() = when (this) {
     HoldDelay.Long -> R.string.hold_delay_long
 }
 
-/** Faster English dictation's download problem, on its Labs row and the Dictation page's line. */
-private fun fastEnglishProblem(problem: ModelStore.Problem) = when (problem) {
-    ModelStore.Problem.Connection -> R.string.fast_english_no_connection
-    ModelStore.Problem.Space -> R.string.fast_english_no_space
-    ModelStore.Problem.Server -> R.string.fast_english_stopped
-}
-
 /** Licence files the credits name, in the order they appear in assets/licenses. */
 private fun licenceFiles(context: Context) =
     context.assets.list("licenses").orEmpty().filter { it != "credits.txt" }.sorted()
@@ -167,11 +160,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
     val imports = remember(revision) { words.imports }
     var vocabularyDraft by remember(imports) { mutableStateOf(speech.vocabularyTerms.joinToString("\n")) }
     val signature = remember(revision) { speech.signature }
-    val fastEnglish = remember(revision) { speech.fastEnglish }
-    val cohereNano = remember(revision) { speech.cohereNano }
     val pickModel = remember(revision) { speech.pickModel }
-    // Labs › Pick the English model for this phone chose faster English dictation, and nobody turned it off since.
-    val chosenForPhone = remember(revision) { pickModel && !speech.fastEnglishOffByHand && ModelChoiceStore(context).state.decided }
     val learnFixes = remember(revision) { speech.learnFixes }
     val fixStore = remember(context) { DictationFixStore(context) }
     val learnedFixes = remember(revision, learnFixes) { if (learnFixes) fixStore.learned() else emptyList() }
@@ -397,21 +386,48 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                             WordsRows(speech, words, revision, customVocabulary, { open(Page.Replacements) }, { open(Page.WordsFile) })
                         }
                         Card {
-                            val action = modelAction(model)
-                            Entry(stringResource(R.string.model_title), modelStatus(model), action?.let { stringResource(it) } ?: "",
-                                if (action != null) download else null)
-                            // Not while Automatic chooses among several languages: those dictations all use today's model.
-                            // Chosen for this phone (Labs › Pick the English model for this phone), the line says what is
-                            // true now: waiting for Wi-Fi, downloading, stopped, or in use.
-                            val size = ModelStore.english.megabytes
-                            val line = if (!fastEnglish || listening) null else if (chosenForPhone) when (english) {
-                                ModelStore.State.Ready -> stringResource(R.string.fast_english_chosen)
-                                ModelStore.State.WaitingForWifi -> stringResource(R.string.fast_english_chosen_waiting, size)
-                                is ModelStore.State.Loading -> stringResource(R.string.fast_english_chosen_loading, size, english.percent)
-                                is ModelStore.State.Retry -> stringResource(R.string.fast_english_chosen_problem, stringResource(fastEnglishProblem(english.problem)))
-                                ModelStore.State.Available -> null
-                            } else if (english == ModelStore.State.Ready) stringResource(R.string.parakeet_in_use) else null
-                            if (line != null) { Rule(); Entry(line, action = { open(Page.Labs) }, titleLines = 3) }
+                            // One row per dictation model, with a check on the one dictation uses: each row says what it
+                            // takes and its download's size. Choosing one that is not on the phone starts its download; until
+                            // it is ready, dictation falls back to today's model, and Translate always uses it.
+                            val chosen = remember(revision) { speech.dictationModel }
+                            Entry(stringResource(R.string.model_whisper), stringResource(R.string.model_whisper_detail, ModelStore.small.megabytes),
+                                if (chosen == DictationModel.Whisper) "✓" else "", {
+                                    speech.dictationModel = DictationModel.Whisper
+                                    if (model == ModelStore.State.Available) download()
+                                })
+                            Rule()
+                            Entry(stringResource(R.string.model_parakeet), stringResource(R.string.model_parakeet_detail, ModelStore.english.megabytes),
+                                if (chosen == DictationModel.Parakeet) "✓" else "", {
+                                    speech.dictationModel = DictationModel.Parakeet
+                                    if (english == ModelStore.State.Available) ModelStore.english.download(context)
+                                })
+                            Rule()
+                            Entry(stringResource(R.string.model_cohere), stringResource(R.string.model_cohere_detail, ModelStore.cohere.megabytes),
+                                if (chosen == DictationModel.Cohere) "✓" else "", {
+                                    speech.dictationModel = DictationModel.Cohere
+                                    if (cohereState == ModelStore.State.Available) ModelStore.cohere.download(context)
+                                })
+                            // What the chosen model needs: a download, its progress, or Delete download. Deleting the one
+                            // chosen returns to today's model, which always runs.
+                            when (chosen) {
+                                DictationModel.Whisper -> ModelStateRow(model, ModelStore.small.megabytes, download,
+                                    { ModelStore.small.useMobileData(context) }, null)
+                                DictationModel.Parakeet -> ModelStateRow(english, ModelStore.english.megabytes,
+                                    { ModelStore.english.download(context) }, { ModelStore.english.useMobileData(context) },
+                                    { ModelStore.english.delete(context); speech.dictationModel = DictationModel.Whisper })
+                                DictationModel.Cohere -> ModelStateRow(cohereState, ModelStore.cohere.megabytes,
+                                    { ModelStore.cohere.download(context) }, { ModelStore.cohere.useMobileData(context) },
+                                    { ModelStore.cohere.delete(context); speech.dictationModel = DictationModel.Whisper })
+                            }
+                            Rule()
+                            // Formerly Labs › Pick the English model for this phone: it measures English dictations and
+                            // switches to Parakeet when that is faster. Choosing a model here ends it.
+                            Toggle(stringResource(R.string.pick_model), stringResource(R.string.pick_model_detail, ModelStore.english.megabytes),
+                                pickModel, noteLines = Int.MAX_VALUE) {
+                                speech.fastEnglishOffByHand = ModelChoice.offByHandWhenLabTurned(it, speech.fastEnglishOffByHand)
+                                speech.pickModel = it
+                                if (!it) ModelChoiceStore(context).clear()
+                            }
                         }
                     }
                     Page.Keyboard -> {
@@ -478,87 +494,6 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                             Label(stringResource(R.string.labs_dictation), muted = true, size = 14,
                                 mod = Modifier.padding(start = 16.dp))
                             Card {
-                                val size = ModelStore.english.megabytes
-                                Toggle(stringResource(R.string.parakeet), stringResource(R.string.parakeet_detail),
-                                    fastEnglish, noteLines = Int.MAX_VALUE) {
-                                    speech.fastEnglish = it
-                                    // Off is the person's choice: Labs › Pick the English model for this phone never turns it
-                                    // on again.
-                                    speech.fastEnglishOffByHand = ModelChoice.offByHandWhenFasterEnglishTurned(it, speech.fastEnglishOffByHand)
-                                    // Off stops a download under way and drops its partial files; a finished model stays
-                                    // until Remove.
-                                    if (!it && english != ModelStore.State.Ready) ModelStore.english.delete(context)
-                                }
-                                // Its files stay listed once they are on the phone, so Remove is reachable with the switch off.
-                                if (fastEnglish || english == ModelStore.State.Ready) {
-                                    Rule()
-
-                                    when (english) {
-                                        ModelStore.State.Available -> Entry(stringResource(R.string.parakeet_download, size), value = "",
-                                            action = { ModelStore.english.download(context) })
-                                        // ~1.4 GB: it starts by itself on Wi-Fi, or now with Use mobile data.
-                                        ModelStore.State.WaitingForWifi -> Entry(stringResource(R.string.fast_english_waiting_wifi, size),
-                                            value = stringResource(R.string.model_use_mobile_data),
-                                            action = { ModelStore.english.useMobileData(context) }, titleLines = 2)
-                                        is ModelStore.State.Loading -> Entry(stringResource(R.string.parakeet_loading, english.percent))
-                                        is ModelStore.State.Retry -> Entry(stringResource(when (english.problem) {
-                                            ModelStore.Problem.Connection -> R.string.parakeet_no_connection
-                                            ModelStore.Problem.Space -> R.string.parakeet_no_space
-                                            ModelStore.Problem.Server -> R.string.parakeet_stopped
-                                        }), value = stringResource(R.string.model_try_again), action = { ModelStore.english.download(context) })
-                                        ModelStore.State.Ready -> Entry(stringResource(R.string.parakeet_ready),
-                                            value = stringResource(R.string.parakeet_remove),
-                                            action = {
-                                                ModelStore.english.delete(context); speech.fastEnglish = false
-                                                speech.fastEnglishOffByHand = ModelChoice.offByHandWhenFasterEnglishTurned(false, speech.fastEnglishOffByHand)
-                                            })
-                                    }
-                                }
-                                Rule()
-                                // Labs › 14-language dictation: ahead of Parakeet in its languages (SpeechRouting).
-                                // Off stops a download under way and drops its partial file; a finished model
-                                // stays until Delete download.
-                                Toggle(stringResource(R.string.fourteen_language),
-                                    stringResource(R.string.fourteen_language_detail, ModelStore.cohere.megabytes),
-                                    cohereNano, noteLines = Int.MAX_VALUE) {
-                                    speech.cohereNano = it
-                                    if (!it && cohereState != ModelStore.State.Ready) ModelStore.cohere.delete(context)
-                                }
-                                // Its file stays listed once it is on the phone, so Delete download is reachable with the switch off.
-                                if (cohereNano || cohereState == ModelStore.State.Ready) {
-                                    Rule()
-                                    val cohereSize = ModelStore.cohere.megabytes
-                                    when (cohereState) {
-                                        ModelStore.State.Available -> Entry(stringResource(R.string.fourteen_language_download, cohereSize), value = "",
-                                            action = { ModelStore.cohere.download(context) })
-                                        ModelStore.State.WaitingForWifi -> Entry(stringResource(R.string.fourteen_language_waiting_wifi, cohereSize),
-                                            value = stringResource(R.string.model_use_mobile_data),
-                                            action = { ModelStore.cohere.useMobileData(context) }, titleLines = 2)
-                                        is ModelStore.State.Loading -> Entry(stringResource(R.string.fourteen_language_loading, cohereState.percent))
-                                        is ModelStore.State.Retry -> Entry(stringResource(when (cohereState.problem) {
-                                            ModelStore.Problem.Connection -> R.string.fourteen_language_no_connection
-                                            ModelStore.Problem.Space -> R.string.fourteen_language_no_space
-                                            ModelStore.Problem.Server -> R.string.fourteen_language_stopped
-                                        }), value = stringResource(R.string.model_try_again), action = { ModelStore.cohere.download(context) })
-                                        ModelStore.State.Ready -> Entry(stringResource(R.string.fourteen_language_ready),
-                                            note = stringResource(R.string.fourteen_language_model),
-                                            value = stringResource(R.string.fourteen_language_delete),
-                                            action = {
-                                                ModelStore.cohere.delete(context); speech.cohereNano = false
-                                            })
-                                    }
-                                }
-                                Rule()
-                                // Labs › Pick the English model for this phone: off, nothing is measured or kept, and turning it
-                                // off deletes its numbers. A setting or download it already made stays, as an ordinary one.
-                                // On is a new request: an earlier by-hand off of faster English dictation no longer holds it.
-                                Toggle(stringResource(R.string.pick_model), stringResource(R.string.pick_model_detail, size),
-                                    pickModel, noteLines = Int.MAX_VALUE) {
-                                    speech.fastEnglishOffByHand = ModelChoice.offByHandWhenLabTurned(it, speech.fastEnglishOffByHand)
-                                    speech.pickModel = it
-                                    if (!it) ModelChoiceStore(context).clear()
-                                }
-                                Rule()
                                 // Labs › Automatic listens for the language: off, Automatic dictates in one language, as before.
                                 Toggle(stringResource(R.string.listen_for_language), stringResource(R.string.listen_for_language_detail),
                                     listenForLanguage, noteLines = Int.MAX_VALUE) { speech.listenForLanguage = it }
@@ -911,6 +846,27 @@ private fun reflow(lines: List<String>) = buildString {
     Column(Modifier.weight(1f)) {
         Label(title, weight = FontWeight.Medium, lines = titleLines)
         if (note != null) Label(note, size = 13, muted = true, lines = noteLines)
+    }
+}
+/** Under the model chosen in Dictation › Speech model: its download, its progress, or Delete download. */
+@Composable
+private fun ModelStateRow(state: ModelStore.State, megabytes: Int, download: () -> Unit,
+                          useMobileData: () -> Unit, delete: (() -> Unit)?) {
+    Rule()
+    when (state) {
+        ModelStore.State.Available -> Entry(stringResource(R.string.model_size_download, megabytes), value = "", action = download)
+        ModelStore.State.WaitingForWifi -> Entry(stringResource(R.string.model_size_waiting_wifi, megabytes),
+            value = stringResource(R.string.model_use_mobile_data), action = useMobileData, titleLines = 2)
+        is ModelStore.State.Loading -> Entry(stringResource(R.string.model_size_loading, state.percent))
+        is ModelStore.State.Retry -> Entry(stringResource(when (state.problem) {
+            ModelStore.Problem.Connection -> R.string.model_download_no_connection
+            ModelStore.Problem.Space -> R.string.model_download_no_space
+            ModelStore.Problem.Server -> R.string.model_download_stopped
+        }), value = stringResource(R.string.model_try_again), action = download)
+        // Whisper's download is never deleted here: it is the model every other one falls back to. Deleting the
+        // others returns the picker to it.
+        ModelStore.State.Ready -> Entry(stringResource(R.string.model_on_phone),
+            value = if (delete != null) stringResource(R.string.model_delete_download) else "", action = delete)
     }
 }
 @Composable internal fun Entry(title: String, note: String? = null, value: String = "›", action: (() -> Unit)? = null,
